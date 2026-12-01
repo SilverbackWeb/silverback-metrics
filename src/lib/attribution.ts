@@ -109,12 +109,20 @@ export type SbData = {
 };
 
 export function parseSbData(raw: unknown): SbData | null {
-  if (typeof raw !== "string" || !raw.trim().startsWith("{")) return null;
-  try {
-    const d = JSON.parse(raw);
-    if (!d || typeof d.vid !== "string") return null;
-    return d as SbData;
-  } catch {
-    return null;
+  if (typeof raw !== "string") return null;
+  // WordPress can hand the value over slashed ({\"v\":1...}) or HTML-encoded (&quot;), so try those too.
+  const s = raw.trim();
+  const candidates = [s, s.replace(/\\(["\\/])/g, "$1"), decodeEntities(s), decodeEntities(s).replace(/\\(["\\/])/g, "$1")];
+  for (const c of candidates) {
+    if (!c.startsWith("{")) continue;
+    try {
+      const d = JSON.parse(c);
+      if (d && typeof d.vid === "string") return d as SbData;
+    } catch { /* try the next form */ }
   }
+  return null;
+}
+
+function decodeEntities(s: string) {
+  return s.replace(/&quot;|&#0?34;|&#x22;/gi, '"').replace(/&#0?39;|&#x27;|&apos;/gi, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }

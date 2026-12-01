@@ -95,3 +95,34 @@ describe("generic form webhook", () => {
     expect((await post("{not json", "application/json")).status).toBe(400);
   });
 });
+
+describe("attribution fallbacks", () => {
+  it("reads a slashed or HTML-encoded sb_data value", async () => {
+    const { parseSbData } = await import("@/lib/attribution");
+    const json = JSON.stringify({ v: 1, vid: VID, lt: { utm_source: "x" } });
+    expect(parseSbData(json.replace(/"/g, '\\"'))?.lt?.utm_source).toBe("x");
+    expect(parseSbData(json.replace(/"/g, "&quot;"))?.vid).toBe(VID);
+    expect(parseSbData("")).toBeNull();
+  });
+
+  it("uses the snippet's form_submit copy when the webhook has no sb_data", async () => {
+    const VID2 = "33333333-3333-4333-8333-333333333333";
+    const { POST } = await import("@/app/api/collect/route");
+    const touch = { ts: new Date().toISOString(), landing: "https://gatewayroofingstl.com/?utm_source=silverback&utm_medium=test&utm_campaign=setup-check", utm_source: "silverback", utm_medium: "test", utm_campaign: "setup-check" };
+    await POST(beacon({ k: "gw7k2q", type: "pageview", vid: VID2, touch, ft: touch }));
+    await POST(beacon({ k: "gw7k2q", type: "form_submit", vid: VID2, data: { fields: { "form_fields[name]": "Kim", "form_fields[email]": "Kim@Example.com" } } }));
+
+    const { POST: hook } = await import("@/app/api/ingest/elementor/[siteKey]/route");
+    const res = await hook(new Request("https://metrics.test/api/ingest/elementor/gw7k2q?token=secret-token", {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        "form[name]": "New Form",
+        "fields[name][id]": "name", "fields[name][type]": "text", "fields[name][title]": "Name", "fields[name][value]": "Kim",
+        "fields[email][id]": "email", "fields[email][type]": "email", "fields[email][title]": "Email", "fields[email][value]": "kim@example.com",
+      }),
+    }), { params: Promise.resolve({ siteKey: "gw7k2q" }) });
+    const { id } = await res.json();
+    const [lead] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(lead).toMatchObject({ visitorId: VID2, channel: "other_campaign", utmSource: "silverback", utmCampaign: "setup-check", status: "new" });
+  });
+});
