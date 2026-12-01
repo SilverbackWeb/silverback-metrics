@@ -70,3 +70,28 @@ describe("Elementor webhook", () => {
     expect(lead).toMatchObject({ name: "Jane Doe", email: "jane@example.com", channel: "google_ads", firstChannel: "organic_search", utmTerm: "roof replacement", gclid: "G1", valueCents: 15000, status: "new", formName: "Quote" });
   });
 });
+
+describe("generic form webhook", () => {
+  const post = async (body: string, type: string, qs = "") => {
+    const { POST } = await import("@/app/api/ingest/form/[siteKey]/route");
+    return POST(new Request(`https://metrics.test/api/ingest/form/gw7k2q?token=secret-token${qs}`, { method: "POST", body, headers: { "content-type": type } }),
+      { params: Promise.resolve({ siteKey: "gw7k2q" }) });
+  };
+
+  it("takes nested JSON (Zapier/Gravity style) with sb_data and a form name", async () => {
+    const sb = { v: 1, vid: VID, lt: { utm_source: "facebook", utm_medium: "paid_social", utm_campaign: "spring", landing: "https://gatewayroofingstl.com/" } };
+    const res = await post(JSON.stringify({ fields: { first_name: "Sam", last_name: "Lee", email: "sam@example.com", phone: "314-555-0101", message: "Need a quote" }, sb_data: sb, page_url: "https://gatewayroofingstl.com/contact/" }), "application/json", "&form=Contact");
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const [lead] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(lead).toMatchObject({ source: "webhook", name: "Sam Lee", email: "sam@example.com", phone: "314-555-0101", message: "Need a quote", formName: "Contact", utmCampaign: "spring", pageUrl: "https://gatewayroofingstl.com/contact/", status: "new", valueCents: 15000 });
+  });
+
+  it("takes a plain form post and rejects a bad body", async () => {
+    const res = await post(new URLSearchParams({ Name: "Pat", Email: "pat@example.com" }).toString(), "application/x-www-form-urlencoded");
+    const { id } = await res.json();
+    const [lead] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(lead).toMatchObject({ name: "Pat", email: "pat@example.com", channel: "direct" });
+    expect((await post("{not json", "application/json")).status).toBe(400);
+  });
+});

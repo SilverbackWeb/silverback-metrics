@@ -7,6 +7,8 @@ import { db, schema } from "@/db";
 import { callNotLeadReasons, parseCallRail } from "@/lib/callrail";
 import { siteByKeyAndToken } from "@/lib/touches";
 import { respondWithin, withRetry } from "@/lib/background";
+import { sendLeadAlert } from "@/lib/alerts";
+import { appBaseUrl } from "@/lib/form-lead";
 
 async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> }) {
   const { siteKey } = await ctx.params;
@@ -52,7 +54,9 @@ async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> 
     valueCents: notLead.length ? null : client?.defaultCallValueCents || null,
     raw: { callrailSource: c.sourceName, callrailCampaign: c.campaign, keyword: c.keyword, trackingNumber: c.trackingNumber, firstCall: c.firstCall, answered: c.answered },
     ...(c.startedAt ? { createdAt: c.startedAt } : {}),
-  }).onConflictDoNothing().returning({ id: schema.leads.id }));
+  }).onConflictDoNothing().returning());
+
+  if (lead && client) await sendLeadAlert(client, lead, appBaseUrl(req));
 
   return Response.json({ ok: true, id: lead?.id ?? null, duplicate: !lead });
 }

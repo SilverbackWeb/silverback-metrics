@@ -50,6 +50,8 @@ Create the database tables (run once, and again whenever `drizzle/` gets a new m
 DATABASE_URL="<neon connection string>" npm run db:migrate
 ```
 
+New lead emails (optional): `npx wrangler secret put RESEND_API_KEY` (from resend.com, with silverbackweb.com verified there) and `ALERT_EMAILS` (comma-separated team addresses that get every lead). `ALERT_FROM` overrides the sender, default `Silverback Metrics <alerts@silverbackweb.com>`. Each client's own recipients are set on its Setup tab.
+
 Then open `/setup`, enter the `SETUP_KEY`, and create the first Silverback admin login. That page switches itself off once an admin exists.
 
 Then add the custom domain (for example `metrics.silverbackweb.com`) under the Worker's **Settings → Domains & Routes** in Cloudflare.

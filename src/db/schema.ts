@@ -37,6 +37,8 @@ export const clients = pgTable("clients", {
   defaultCallValueCents: integer("default_call_value_cents").default(0).notNull(),
   minCallSecondsForLead: integer("min_call_seconds_for_lead").default(60).notNull(),
   clientsCanEditLeads: boolean("clients_can_edit_leads").default(true).notNull(),
+  // Who gets "new lead" emails for this client (on top of the team's ALERT_EMAILS).
+  alertEmails: jsonb("alert_emails").$type<string[]>().default([]).notNull(),
   // SEO: where to check rankings (DataForSEO location names, e.g. "Kirkwood,Missouri,United States"),
   // and how to spot the client's Google Business Profile in Maps results.
   rankLocations: jsonb("rank_locations").$type<string[]>().default([]).notNull(),

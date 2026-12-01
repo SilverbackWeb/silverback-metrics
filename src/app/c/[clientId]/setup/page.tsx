@@ -9,6 +9,7 @@ import { ClientShell } from "@/components/ClientShell";
 import { connection, digits, googleConfigured, listAdsAccounts, listGscSites } from "@/lib/google";
 import { syncClient } from "@/lib/google-sync";
 import { cleanDomain } from "@/lib/util";
+import { parseEmailList } from "@/lib/alerts";
 
 const FLASH = "sbm_flash";
 
@@ -82,6 +83,14 @@ async function saveGoogle(clientId: string, form: FormData) {
   redirect(`/c/${clientId}/setup?g=saved#google`);
 }
 
+async function saveAlerts(clientId: string, form: FormData) {
+  "use server";
+  const { client, user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  await db.update(schema.clients).set({ alertEmails: parseEmailList(String(form.get("alertEmails") ?? "")) }).where(eq(schema.clients.id, client.id));
+  redirect(`/c/${clientId}/setup?a=saved#alerts`);
+}
+
 async function syncGoogleNow(clientId: string) {
   "use server";
   const { client, user } = await requireClient(clientId);
@@ -96,9 +105,9 @@ function ago(d: Date | null) {
   return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
 }
 
-export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string }> }) {
+export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string }> }) {
   const { clientId } = await params;
-  const { e, g, google } = await searchParams;
+  const { e, g, google, a } = await searchParams;
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
   const base = await appUrl();
@@ -145,6 +154,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
         ];
         const hook = `${base}/api/ingest/elementor/${s.siteKey}?token=${s.ingestToken}`;
         const callHook = `${base}/api/ingest/callrail/${s.siteKey}?token=${s.ingestToken}`;
+        const formHook = `${base}/api/ingest/form/${s.siteKey}?token=${s.ingestToken}`;
         return (
           <div className="cols" key={s.id}>
             <section className="panel"><div className="ph"><h2>Health checks · {s.domain}</h2><span>{checks.filter((c) => c[0] === "good").length} of {checks.length} passing</span></div>
@@ -159,11 +169,23 @@ export default async function Setup({ params, searchParams }: { params: Promise<
               <pre className="snip">{hook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>4. If the client uses CallRail: in CallRail go to <b>Settings → Integrations → Webhooks</b> and paste this as the <b>Post-Call</b> webhook:</p>
               <pre className="snip">{callHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>5. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
+              <pre className="snip">{formHook}</pre>
               <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Keep these webhook URLs private: they let anyone post leads to this client.</p>
             </section>
           </div>
         );
       })}
+
+      <section className="panel" id="alerts">
+        <div className="ph"><h2>New lead emails</h2><span>{process.env.RESEND_API_KEY ? "email sending is on" : "email sending is not set up yet"}</span></div>
+        <p style={{ margin: 0, fontSize: 14 }}>Each new form lead and call (not spam) is emailed to these people, plus the Silverback team list. Separate addresses with commas.</p>
+        <form action={saveAlerts.bind(null, client.id)} style={{ display: "grid", gap: 10 }}>
+          <textarea name="alertEmails" rows={2} defaultValue={client.alertEmails.join(", ")} placeholder="owner@clientsite.com, office@clientsite.com" />
+          <div className="filters"><button className="btn" type="submit">Save</button></div>
+        </form>
+        {a === "saved" && <p className="notice">Saved.</p>}
+      </section>
 
       <section className="panel" id="google">
         <div className="ph"><h2>Google Ads, Local Services &amp; Search Console</h2><span>{gConn ? `connected as ${gConn.email ?? "Google account"}` : "not connected"}</span></div>
