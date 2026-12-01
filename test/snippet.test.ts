@@ -5,12 +5,13 @@ import path from "node:path";
 
 const code = fs.readFileSync(path.resolve(__dirname, "../public/t.js"), "utf8");
 
-function runSnippet(url: string, referrer = "") {
+function runSnippet(url: string, referrer = "", src = "https://metrics.example.com/t.js", attr = true) {
+  delete (window as any).__sbmLoaded;
   window.history.replaceState(null, "", url);
   Object.defineProperty(document, "referrer", { value: referrer, configurable: true });
   const s = document.createElement("script");
-  s.setAttribute("data-site", "KEY123");
-  Object.defineProperty(s, "src", { value: "https://metrics.example.com/t.js" });
+  if (attr) s.setAttribute("data-site", "KEY123");
+  Object.defineProperty(s, "src", { value: src });
   Object.defineProperty(document, "currentScript", { value: s, configurable: true });
   new Function(code)();
 }
@@ -49,5 +50,11 @@ describe("t.js", () => {
     const types = sent.map((t) => JSON.parse(t).type);
     expect(types).toContain("pageview");
     expect(types).toContain("field_found");
+  });
+
+  it("reads the site key from ?site= when data-site is missing (Tag Manager installs)", () => {
+    runSnippet("/?utm_source=test&utm_medium=test", "", "https://metrics.example.com/t.js?site=KEY9", false);
+    const field = document.querySelector<HTMLInputElement>('input[name="form_fields[sb_data]"]')!;
+    expect(JSON.parse(field.value).lt.utm_source).toBe("test");
   });
 });
