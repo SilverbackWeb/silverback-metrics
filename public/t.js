@@ -9,10 +9,18 @@
  */
 (function () {
   "use strict";
+  // The site key comes from data-site, or from ?site= on the script URL (for Tag Manager and plugins
+  // that drop data-* attributes): <script async src="https://APP_HOST/t.js?site=SITE_KEY"></script>
   var script = document.currentScript;
+  if (!script || !/\/t\.js(\?|$)/.test(script.src || "")) {
+    var all = document.querySelectorAll('script[src*="/t.js"]');
+    for (var n = all.length - 1; n >= 0; n--) if (all[n].getAttribute("data-site") || /[?&]site=/.test(all[n].src)) { script = all[n]; break; }
+  }
   if (!script) return;
-  var SITE = script.getAttribute("data-site");
-  if (!SITE) return;
+  var siteMatch = /[?&]site=([^&#]+)/.exec(script.src || "");
+  var SITE = script.getAttribute("data-site") || (siteMatch && decodeURIComponent(siteMatch[1]));
+  if (!SITE || window.__sbmLoaded) return;
+  window.__sbmLoaded = true;
   var ENDPOINT = script.src.replace(/\/t\.js(\?.*)?$/, "") + "/api/collect";
 
   var STORE_KEY = "_sbm";
