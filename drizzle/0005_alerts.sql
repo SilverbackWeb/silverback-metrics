@@ -1,0 +1,1 @@
+ALTER TABLE "clients" ADD COLUMN "alert_emails" jsonb DEFAULT '[]'::jsonb NOT NULL;
