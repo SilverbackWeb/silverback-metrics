@@ -63,6 +63,14 @@ describe("CallRail webhook", () => {
     expect((await post("nope", "{}")).status).toBe(401);
   });
 
+  it("refuses an Elementor form posted to the CallRail URL by mistake", async () => {
+    const form = "form%5Bid%5D=abc&fields%5Bname%5D%5Bvalue%5D=Test&fields%5Bsb_data%5D%5Bvalue%5D=";
+    const r = await post("tok", form, "application/x-www-form-urlencoded");
+    expect(r.status).toBe(400);
+    expect((await r.json()).error).toContain("form webhook");
+    expect(await holder.db!.select().from(schema.leads)).toHaveLength(0);
+  });
+
   it("saves a call as a lead once, even when CallRail retries", async () => {
     const body = JSON.stringify({ id: "CALX", customer_name: "Pat", customer_phone_number: "+13145550100", duration: 125, answered: true, source: "Google Ads", keywords: "electrician near me", campaign: "Search - Electrician" });
     const r1 = await (await post("tok", body)).json();
