@@ -135,6 +135,11 @@ describe("rank check and SEO page", () => {
     const ads = renderToString(await Ads(p));
     expect(ads).toContain("Google Ads isn");
     expect(ads).toContain("Local Services Ads");
+    // Linked Ads account with no spend synced yet this month: say so, don't claim it isn't connected.
+    await holder.db!.insert(schema.integrations).values({ clientId, kind: "google_ads", externalId: "1234567890" });
+    const linked = renderToString(await Ads(p)).replace(/<!-- -->/g, "");
+    expect(linked).not.toContain("Google Ads isn");
+    expect(linked).toContain("No Google Ads spend synced for");
     holder.token = await signSession({ userId: ownerId, name: "Owner", agency: false });
     const client = renderToString(await Seo(p)) + renderToString(await Local(p));
     expect(client).toContain("electrician kirkwood");
