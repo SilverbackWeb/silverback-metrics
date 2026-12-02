@@ -82,6 +82,9 @@ async function saveGoogle(clientId: string, form: FormData) {
     const ext = kind === "gsc" ? v : digits(v);
     await db.delete(schema.integrations).where(and(eq(schema.integrations.clientId, client.id), eq(schema.integrations.kind, kind)));
     if (ext) await db.insert(schema.integrations).values({ clientId: client.id, kind, externalId: ext });
+    // A separate Local Services account (LSA often lives in its own Google Ads account) is a second google_ads row.
+    const lsa = kind === "google_ads" ? digits(String(form.get("google_ads_lsa") ?? "")) : "";
+    if (lsa && lsa !== ext) await db.insert(schema.integrations).values({ clientId: client.id, kind, externalId: lsa, config: { lsa: true } });
   }
   try { await syncClient(client.id); } catch { /* errors are saved on each integration */ }
   redirect(`/c/${clientId}/setup?g=saved#google`);
@@ -154,7 +157,8 @@ export default async function Setup({ params, searchParams }: { params: Promise<
   const gConfigured = googleConfigured();
   const gConn = gConfigured ? await connection() : null;
   const ints = await db.select().from(schema.integrations).where(eq(schema.integrations.clientId, client.id));
-  const adsInt = ints.find((i) => i.kind === "google_ads"), gscInt = ints.find((i) => i.kind === "gsc"), ga4Int = ints.find((i) => i.kind === "ga4");
+  const isLsaInt = (i: typeof ints[number]) => i.kind === "google_ads" && (i.config as { lsa?: boolean }).lsa === true;
+  const adsInt = ints.find((i) => i.kind === "google_ads" && !isLsaInt(i)), lsaInt = ints.find(isLsaInt), gscInt = ints.find((i) => i.kind === "gsc"), ga4Int = ints.find((i) => i.kind === "ga4");
   const needsGa4 = !!gConn && missingGa4Scope(gConn.scopes);
   let adsAccounts: { id: string; name: string }[] = [], gscSites: string[] = [], ga4Props: { id: string; name: string }[] = [], listError: string | null = null, ga4Error: string | null = null;
   if (gConn) {
@@ -276,10 +280,16 @@ export default async function Setup({ params, searchParams }: { params: Promise<
           </>) : (<>
             {listError && <p className="err">{listError}</p>}
             <form action={saveGoogle.bind(null, client.id)} style={{ display: "grid", gap: 10 }}>
-              <label className="field" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>Google Ads account (Local Services Ads come from this account too)
+              <label className="field" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>Google Ads account
                 <select name="google_ads" defaultValue={adsInt?.externalId ?? ""}>
                   <option value="">Not connected</option>
                   {adsInt?.externalId && !adsAccounts.some((a) => a.id === adsInt.externalId) && <option value={adsInt.externalId}>{adsInt.externalId}</option>}
+                  {adsAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.id.replace(/(\d{3})(\d{3})(\d+)/, "$1-$2-$3")}</option>)}
+                </select></label>
+              <label className="field" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>Local Services Ads account, if it&apos;s a separate Google Ads account
+                <select name="google_ads_lsa" defaultValue={lsaInt?.externalId ?? ""}>
+                  <option value="">Same as above / none</option>
+                  {lsaInt?.externalId && !adsAccounts.some((a) => a.id === lsaInt.externalId) && <option value={lsaInt.externalId}>{lsaInt.externalId}</option>}
                   {adsAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.id.replace(/(\d{3})(\d{3})(\d+)/, "$1-$2-$3")}</option>)}
                 </select></label>
               <label className="field" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>Search Console property
@@ -301,10 +311,10 @@ export default async function Setup({ params, searchParams }: { params: Promise<
                   {ga4Error && <span className="err">{ga4Error}</span>}</label>
               )}
               <div className="filters"><button className="btn" type="submit">Save and sync</button>
-                {(adsInt || gscInt || ga4Int) && <button className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</button>}</div>
+                {(adsInt || lsaInt || gscInt || ga4Int) && <button className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</button>}</div>
             </form>
             {g === "saved" && <p className="notice">Saved and synced.</p>}
-            {[adsInt && ["Google Ads", adsInt], gscInt && ["Search Console", gscInt], ga4Int && ["Google Analytics", ga4Int]].filter(Boolean).map((x) => {
+            {[adsInt && ["Google Ads", adsInt], lsaInt && ["Local Services Ads", lsaInt], gscInt && ["Search Console", gscInt], ga4Int && ["Google Analytics", ga4Int]].filter(Boolean).map((x) => {
               const [label, i] = x as [string, typeof ints[number]];
               return <div className="check" key={label}><i className="sd" style={{ background: i.lastSyncError ? "var(--bad)" : i.lastSyncAt ? "var(--good)" : "var(--warn)" }} />
                 <div><b>{label}</b><span>{i.lastSyncError ? `Last sync failed: ${i.lastSyncError}` : i.lastSyncAt ? `Synced ${ago(i.lastSyncAt)} · syncs every night` : "Waiting for first sync"}</span></div></div>;

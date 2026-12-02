@@ -96,28 +96,40 @@ export async function accessToken() {
 // ---- Google Ads (GAQL) ----
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-async function adsSearch(version: string, customerId: string, body: object) {
+const mccId = () => digits(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID);
+const adsHeaders = async (login: string | null) => ({
+  authorization: `Bearer ${await accessToken()}`, "content-type": "application/json",
+  ...(process.env.GOOGLE_ADS_DEVELOPER_TOKEN ? { "developer-token": process.env.GOOGLE_ADS_DEVELOPER_TOKEN } : {}),
+  ...(login ? { "login-customer-id": login } : {}),
+});
+
+async function adsSearch(version: string, customerId: string, body: object, login: string | null) {
   return fetch(`https://googleads.googleapis.com/${version}/customers/${digits(customerId)}/googleAds:search`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${await accessToken()}`, "content-type": "application/json",
-      ...(process.env.GOOGLE_ADS_DEVELOPER_TOKEN ? { "developer-token": process.env.GOOGLE_ADS_DEVELOPER_TOKEN } : {}),
-      ...(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID ? { "login-customer-id": digits(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID) } : {}),
-    },
-    body: JSON.stringify(body),
+    method: "POST", headers: await adsHeaders(login), body: JSON.stringify(body),
   });
 }
 
+// Accounts reached directly by the signed-in Google user rather than through the MCC (e.g. a client's
+// separate Local Services account). Learned on the first permission error, then remembered.
+const directLogin = new Set<string>();
+
 export async function gaql(customerId: string, query: string, maxPages = 5): Promise<Row[]> {
+  const cid = digits(customerId);
   const out: Row[] = [];
   let pageToken: string | undefined;
   for (let i = 0; i < maxPages; i++) {
     const body = { query, ...(pageToken ? { pageToken } : {}) };
     let res: Response | null = null;
+    let login = directLogin.has(cid) ? cid : mccId() || null;
     const tries = workingVersion ? [workingVersion] : [...new Set([process.env.GOOGLE_ADS_API_VERSION, ...VERSIONS].filter(Boolean) as string[])];
     for (const v of tries) {
-      res = await adsSearch(v, customerId, body);
+      res = await adsSearch(v, cid, body, login);
       if (res.status !== 404) { workingVersion = v; break; } // 404 = this API version is retired or not out yet
+    }
+    if (res!.status === 403 && login && login !== cid) {
+      // Not under our MCC: try as the account itself (works when the agency login has direct access).
+      const retry = await adsSearch(workingVersion ?? adsVersion(), cid, body, cid);
+      if (retry.ok) { directLogin.add(cid); res = retry; login = cid; }
     }
     const j = await res!.json().catch(() => ({})) as { results?: Row[]; nextPageToken?: string; error?: { message?: string; details?: { errors?: { message?: string }[] }[] } };
     if (!res!.ok) throw new Error(`Google Ads: ${j.error?.details?.[0]?.errors?.[0]?.message ?? j.error?.message ?? res!.status}`);
@@ -128,13 +140,25 @@ export async function gaql(customerId: string, query: string, maxPages = 5): Pro
   return out;
 }
 
-/** Ads accounts under the MCC, for the Setup tab picker. */
+/** Ads accounts under the MCC, plus any the agency login can open directly, for the Setup tab pickers. */
 export async function listAdsAccounts() {
-  const mcc = digits(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID);
-  if (!mcc) return [];
-  const rows = await gaql(mcc, "SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager, customer_client.status FROM customer_client WHERE customer_client.level <= 1", 2);
-  return rows.map((r) => r.customerClient).filter((c) => c && !c.manager && c.status !== "CANCELED")
-    .map((c) => ({ id: String(c.id), name: c.descriptiveName ?? String(c.id) })).sort((a, b) => a.name.localeCompare(b.name));
+  const mcc = mccId();
+  const list: { id: string; name: string }[] = [];
+  if (mcc) {
+    const rows = await gaql(mcc, "SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager, customer_client.status FROM customer_client WHERE customer_client.level <= 1", 2);
+    list.push(...rows.map((r) => r.customerClient).filter((c) => c && !c.manager && c.status !== "CANCELED")
+      .map((c) => ({ id: String(c.id), name: c.descriptiveName ?? String(c.id) })));
+  }
+  try {
+    const res = await fetch(`https://googleads.googleapis.com/${adsVersion()}/customers:listAccessibleCustomers`, { headers: await adsHeaders(null) });
+    const j = await res.json().catch(() => ({})) as { resourceNames?: string[] };
+    for (const id of (j.resourceNames ?? []).map(digits)) {
+      if (!id || id === mcc || list.some((a) => a.id === id)) continue;
+      const [r] = await gaql(id, "SELECT customer.id, customer.descriptive_name, customer.manager FROM customer", 1).catch(() => []);
+      if (r?.customer && !r.customer.manager) list.push({ id, name: `${r.customer.descriptiveName ?? id} (not under the MCC)` });
+    }
+  } catch { /* the MCC list is enough */ }
+  return list.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---- Search Console ----
