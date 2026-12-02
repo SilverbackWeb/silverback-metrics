@@ -26,7 +26,13 @@ async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> 
     return Response.json({ ok: false, error: "unreadable body" }, { status: 400 });
   }
 
+  // A form posted here by mistake (e.g. the CallRail URL pasted into an Elementor webhook) would
+  // become a nameless "call". Refuse anything that isn't shaped like a CallRail call.
+  const looksLikeForm = Object.keys(input).some((k) => /^(fields|form)(\[|$)/.test(k));
   const c = parseCallRail(input);
+  if (looksLikeForm || (!c.callId && !c.callerPhone && c.durationSec === null)) {
+    return Response.json({ ok: false, error: "This is the CallRail call webhook. For a form, use the Elementor or form webhook URL from the Setup tab." }, { status: 400 });
+  }
   const [client] = await withRetry(() => db.query.clients.findMany({ where: (cl, { eq }) => eq(cl.id, site.clientId), limit: 1 }));
   const notLead = callNotLeadReasons(c, client?.minCallSecondsForLead ?? 60);
   const t = c.touch;
