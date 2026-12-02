@@ -40,12 +40,13 @@ export default async function Seo({ params, searchParams }: { params: Promise<{ 
   const { e, saved } = await searchParams;
   const { client, user } = await requireClient(clientId);
   const mo = resolveMonth(undefined, client.timezone);
-  const [tracked, ranked, gsc, leads, top] = await Promise.all([trackedTable(client.id), rankedSummary(client.id), gscByMonth(client.id),
-    leadsInMonth(client.id, mo.ym, client.timezone), db.select().from(schema.gscTop).where(eq(schema.gscTop.clientId, client.id))]);
+  const [tracked, ranked, gsc, leads, prevLeads, top] = await Promise.all([trackedTable(client.id), rankedSummary(client.id), gscByMonth(client.id),
+    leadsInMonth(client.id, mo.ym, client.timezone), leadsInMonth(client.id, mo.prev, client.timezone), db.select().from(schema.gscTop).where(eq(schema.gscTop.clientId, client.id))]);
   const topQ = top.filter((t) => t.kind === "query").sort((a, b) => b.clicks - a.clicks).slice(0, 15);
   const topP = top.filter((t) => t.kind === "page").sort((a, b) => b.clicks - a.clicks).slice(0, 10);
   const when = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const organic = summarize(leads.filter((l) => l.channel === "organic_search")).leads;
+  const prevOrganic = summarize(prevLeads.filter((l) => l.channel === "organic_search")).leads;
   const ready = client.rankLocations.length > 0;
   const last = gsc[gsc.length - 1], prev = gsc[gsc.length - 2];
   const change = last && prev && prev.clicks ? Math.round(((last.clicks - prev.clicks) / prev.clicks) * 100) : null;
@@ -60,7 +61,8 @@ export default async function Seo({ params, searchParams }: { params: Promise<{ 
           {gsc.length ? <ClicksChart rows={gsc} /> : <p className="empty">Search Console isn&apos;t connected for this client yet. Clicks, impressions and top searches show here once it is.</p>}
         </section>
         <section className="panel"><div className="ph"><h2>Organic leads</h2><span>found you on Google, not an ad</span></div>
-          <div className="kpi" style={{ border: 0, padding: 0 }}><span className="v">{organic}</span><span className="d">calls and forms from Google search in {monthLabel(mo.ym).split(" ")[0]}</span></div>
+          <div className="kpi" style={{ border: 0, padding: 0 }}><span className="v">{organic}</span><span className="d">calls and forms from Google search in {monthLabel(mo.ym).split(" ")[0]} so far · {prevOrganic} in {monthLabel(mo.prev).split(" ")[0]}</span></div>
+          <p className="foot" style={{ margin: 0, textAlign: "left" }}><a href={`/c/${client.id}/leads?m=${mo.ym}&ch=organic_search`}>See organic leads →</a></p>
         </section>
       </div>
 
