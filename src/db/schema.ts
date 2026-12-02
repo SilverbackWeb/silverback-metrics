@@ -24,8 +24,25 @@ export const users = pgTable("users", {
   agencyRole: roleEnum("agency_role"),
   passwordHash: text("password_hash"),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  // Set when the user resets their own password; sessions signed before it stop working.
+  passwordChangedAt: timestamp("password_changed_at", { withTimezone: true }),
   createdAt: created(),
 });
+
+/**
+ * "Forgot password" requests. Only a SHA-256 hash of the emailed token is stored, so a database
+ * leak can't be used to reset anyone's password. Rows with no user (unknown email) are kept only
+ * to rate-limit by IP. Rows older than a day are deleted on the next request.
+ */
+export const passwordResets = pgTable("password_resets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").unique(),
+  ip: text("ip"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: created(),
+}, (t) => [index("password_resets_user_idx").on(t.userId, t.createdAt), index("password_resets_ip_idx").on(t.ip, t.createdAt)]);
 
 export const clients = pgTable("clients", {
   id: uuid("id").primaryKey().defaultRandom(),

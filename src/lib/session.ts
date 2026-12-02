@@ -10,7 +10,8 @@ function key() {
   return new TextEncoder().encode(s);
 }
 
-export type Session = { userId: string; name: string; agency: boolean };
+/** issuedAt: seconds since epoch, set when read back from the cookie. */
+export type Session = { userId: string; name: string; agency: boolean; issuedAt?: number };
 
 export async function signSession(s: Session) {
   return new SignJWT({ name: s.name, agency: s.agency })
@@ -25,7 +26,7 @@ export async function readSession(token?: string | null): Promise<Session | null
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, key());
-    return { userId: String(payload.sub), name: String(payload.name ?? ""), agency: payload.agency === true };
+    return { userId: String(payload.sub), name: String(payload.name ?? ""), agency: payload.agency === true, issuedAt: payload.iat };
   } catch {
     return null;
   }
