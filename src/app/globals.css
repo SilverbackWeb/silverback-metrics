@@ -141,3 +141,11 @@ tr.click:hover td{background:var(--surface-2)}
   .hide-s{display:table-cell!important}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+/* Submit feedback: spinner on the clicked button while the form works */
+.spinner{display:inline-block;width:.9em;height:.9em;margin-right:7px;vertical-align:-.12em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sb-spin .7s linear infinite}
+@keyframes sb-spin{to{transform:rotate(360deg)}}
+button.is-busy{cursor:progress;opacity:.85}
+button:disabled{cursor:not-allowed}
+button.is-busy:disabled{cursor:progress}
+@media (prefers-reduced-motion:reduce){.spinner{animation-duration:2s}}

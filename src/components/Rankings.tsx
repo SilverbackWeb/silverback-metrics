@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 /** Pieces shared by the SEO and Local & Maps tabs. Server components; forms call rank-actions. */
 import type { TrackedRow } from "@/lib/seo";
 import { scanStats, type latestScans } from "@/lib/heatmap";
@@ -43,7 +44,7 @@ export function TrackedTable({ rows, engine, clientId, back, isAgency, when }: {
               {engine === "organic" && <td className="hide-s">{path(t.organicUrl)}</td>}
               <td className="hide-s">{t.checkedAt ? when.format(t.checkedAt) : ""}</td>
               {isAgency && <td className="n">{first &&
-                <form action={removeKeyword.bind(null, clientId, back, t.id)} style={{ display: "inline" }}><button className="pill" type="submit" aria-label={`Stop tracking ${t.keyword}`}>Remove</button></form>}</td>}
+                <form action={removeKeyword.bind(null, clientId, back, t.id)} style={{ display: "inline" }}><SubmitButton className="pill" type="submit" aria-label={`Stop tracking ${t.keyword}`}>Remove</SubmitButton></form>}</td>}
             </tr>
           );
         })}
@@ -67,8 +68,8 @@ export function KeywordControls({ clientId, back, error, e, connected, ready }: 
     {!connected && <p className="err">DataForSEO isn&apos;t connected yet, so rankings can&apos;t be checked.</p>}
     <form action={addKeywords.bind(null, clientId, back)} className="filters">
       <input name="keywords" placeholder="electrician kirkwood mo, panel upgrade st louis" aria-label="Keywords to track" style={{ flex: "1 1 260px" }} />
-      <button className="btn" type="submit">Add keywords</button>
-      <button className="pill" type="submit" formAction={checkNow.bind(null, clientId, back)} disabled={!connected || !ready}>Check rankings now</button>
+      <SubmitButton className="btn" type="submit">Add keywords</SubmitButton>
+      <SubmitButton className="pill" type="submit" formAction={checkNow.bind(null, clientId, back)} disabled={!connected || !ready}>Check rankings now</SubmitButton>
     </form>
   </>);
 }
@@ -95,7 +96,7 @@ export function LocationsForm({ clientId, back, locations, gbpName, placeholderN
             style={{ font: "inherit", padding: 8, borderRadius: 8, border: "1px solid var(--line)", background: "var(--surface)", color: "inherit" }} /></label>
         <label className="field" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>Business name as it shows on Google Maps
           <input name="gbpName" defaultValue={gbpName ?? ""} placeholder={placeholderName} /></label>
-        <div><button className="btn" type="submit">Save locations</button></div>
+        <div><SubmitButton className="btn" type="submit">Save locations</SubmitButton></div>
       </form>
     </section>
   );
@@ -152,7 +153,7 @@ export function HeatMap({ scans, selected, clientId, isAgency, canRun, e, when, 
         {e === "hmwait" && <p className="err">A heat map already ran in the last day.</p>}
         {e === "hmfail" && <p className="err">DataForSEO didn&apos;t accept the heat map. Check the connection and try again.</p>}
         {e === "hmqueued" && <p className="notice">Heat map started. Points fill in over the next few minutes; refresh to see them.</p>}
-        {canRun && <form action={runHeatmapNow.bind(null, clientId)}><button className="pill" type="submit">Run heat map now</button></form>}
+        {canRun && <form action={runHeatmapNow.bind(null, clientId)}><SubmitButton className="pill" type="submit">Run heat map now</SubmitButton></form>}
       </>)}
     </section>
   );

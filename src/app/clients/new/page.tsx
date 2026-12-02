@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db, schema } from "@/db";
@@ -47,7 +48,7 @@ export default async function NewClient({ searchParams }: { searchParams: Promis
                 {["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles"].map((z) => <option key={z} value={z}>{z.replace("America/", "").replace("_", " ")}</option>)}
               </select></label>
           </div>
-          <div style={{ display: "flex", gap: 8 }}><button className="btn" type="submit">Create client</button><Link className="btn ghost" href="/">Cancel</Link></div>
+          <div style={{ display: "flex", gap: 8 }}><SubmitButton className="btn" type="submit">Create client</SubmitButton><Link className="btn ghost" href="/">Cancel</Link></div>
         </form>
       </div></main>
     </>

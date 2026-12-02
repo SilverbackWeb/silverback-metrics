@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq, sql } from "drizzle-orm";
@@ -28,7 +29,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         {e && <p className="err">That email and password don't match. Check both and try again.</p>}
         <label className="field" htmlFor="email">Email<input id="email" name="email" type="email" autoComplete="email" required /></label>
         <label className="field" htmlFor="password">Password<input id="password" name="password" type="password" autoComplete="current-password" required /></label>
-        <button className="btn" type="submit">Sign in</button>
+        <SubmitButton className="btn" type="submit">Sign in</SubmitButton>
       </form>
     </main>
   );

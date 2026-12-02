@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 import Link from "next/link";
 import { desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -62,12 +63,12 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
           {can.editLeads ? (
             <div className="edit">
               <form action={action} className="seg" aria-label="Lead status">
-                {STATUSES.map((s) => <button key={s} name="status" value={s} aria-pressed={lead.status === s} type="submit">{s[0].toUpperCase() + s.slice(1)}</button>)}
+                {STATUSES.map((s) => <SubmitButton key={s} name="status" value={s} aria-pressed={lead.status === s} type="submit">{s[0].toUpperCase() + s.slice(1)}</SubmitButton>)}
               </form>
               <form action={action} className="money">
                 <label htmlFor="value">Lead value ($)<input id="value" name="value" inputMode="decimal" defaultValue={lead.valueCents != null ? lead.valueCents / 100 : ""} /></label>
                 <label htmlFor="sale">Sale amount ($)<input id="sale" name="sale" inputMode="decimal" placeholder="if won" defaultValue={lead.saleCents != null ? lead.saleCents / 100 : ""} /></label>
-                <button className="btn" type="submit">Save</button>
+                <SubmitButton className="btn" type="submit">Save</SubmitButton>
               </form>
             </div>
           ) : (

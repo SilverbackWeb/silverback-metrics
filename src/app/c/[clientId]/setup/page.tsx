@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 /** Team-only: install codes, automatic health checks, and logins for this client. */
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -233,7 +234,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
         <p style={{ margin: 0, fontSize: 14 }}>Each new form lead and call (not spam) is emailed to these people, plus the Silverback team list. Separate addresses with commas.</p>
         <form action={saveAlerts.bind(null, client.id)} style={{ display: "grid", gap: 10 }}>
           <textarea name="alertEmails" rows={2} defaultValue={client.alertEmails.join(", ")} placeholder="owner@clientsite.com, office@clientsite.com" />
-          <div className="filters"><button className="btn" type="submit">Save</button></div>
+          <div className="filters"><SubmitButton className="btn" type="submit">Save</SubmitButton></div>
         </form>
         {a === "saved" && <p className="notice">Saved.</p>}
       </section>
@@ -251,7 +252,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
                 <td>{monthLabel(r.fromMonth)}{r.monthlyCents === 0 ? " (stopped)" : ""}</td>
                 <td className="n">{money(r.monthlyCents)}</td>
                 <td className="hide-s">{r.note ?? ""}</td>
-                <td className="n"><form action={removeCost.bind(null, client.id, r.channel, r.fromMonth)} style={{ display: "inline" }}><button className="pill" type="submit">Remove</button></form></td>
+                <td className="n"><form action={removeCost.bind(null, client.id, r.channel, r.fromMonth)} style={{ display: "inline" }}><SubmitButton className="pill" type="submit">Remove</SubmitButton></form></td>
               </tr>
             ))}
           </tbody>
@@ -263,7 +264,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
           <input name="amount" inputMode="decimal" placeholder="$ per month" aria-label="Dollars per month" required style={{ width: 130 }} />
           <input name="fromMonth" type="month" defaultValue={thisMonth} aria-label="Starting month" required />
           <input name="note" placeholder="Note, e.g. Facebook ads" aria-label="Note" />
-          <button className="btn" type="submit">Add cost</button>
+          <SubmitButton className="btn" type="submit">Add cost</SubmitButton>
         </form>
         {c === "saved" && <p className="notice">Saved.</p>}
         {c === "bad" && <p className="err">Pick a channel, a starting month and a dollar amount.</p>}
@@ -310,8 +311,8 @@ export default async function Setup({ params, searchParams }: { params: Promise<
                   </select>
                   {ga4Error && <span className="err">{ga4Error}</span>}</label>
               )}
-              <div className="filters"><button className="btn" type="submit">Save and sync</button>
-                {(adsInt || lsaInt || gscInt || ga4Int) && <button className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</button>}</div>
+              <div className="filters"><SubmitButton className="btn" type="submit">Save and sync</SubmitButton>
+                {(adsInt || lsaInt || gscInt || ga4Int) && <SubmitButton className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</SubmitButton>}</div>
             </form>
             {g === "saved" && <p className="notice">Saved and synced.</p>}
             {[adsInt && ["Google Ads", adsInt], lsaInt && ["Local Services Ads", lsaInt], gscInt && ["Search Console", gscInt], ga4Int && ["Google Analytics", ga4Int]].filter(Boolean).map((x) => {
@@ -341,8 +342,8 @@ export default async function Setup({ params, searchParams }: { params: Promise<
                 <td>{m.role === "client_owner" ? "Owner" : "Viewer"}</td>
                 <td className="hide-s">{ago(m.lastLoginAt) ?? "Never"}</td>
                 <td className="n">
-                  <form action={resetPassword.bind(null, client.id, m.id)} style={{ display: "inline" }}><button className="pill" type="submit">Reset password</button></form>{" "}
-                  <form action={removeUser.bind(null, client.id, m.id)} style={{ display: "inline" }}><button className="pill" type="submit">Remove</button></form>
+                  <form action={resetPassword.bind(null, client.id, m.id)} style={{ display: "inline" }}><SubmitButton className="pill" type="submit">Reset password</SubmitButton></form>{" "}
+                  <form action={removeUser.bind(null, client.id, m.id)} style={{ display: "inline" }}><SubmitButton className="pill" type="submit">Remove</SubmitButton></form>
                 </td>
               </tr>
             ))}
@@ -356,7 +357,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
             <option value="client_viewer">Viewer (read only)</option>
             {user.agencyRole === "agency_admin" && <option value="team">Silverback team member</option>}
           </select>
-          <button className="btn" type="submit">Add login</button>
+          <SubmitButton className="btn" type="submit">Add login</SubmitButton>
         </form>
       </section>
     </ClientShell>

@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 import Link from "next/link";
 import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
 
@@ -32,7 +33,7 @@ export function Header({ title, sub, initials, logoUrl, home = "/", right, tabs 
           </Link>
           <div className="ctrls">
             {right}
-            <form action="/api/logout" method="post"><button className="pill" type="submit">Sign out</button></form>
+            <form action="/api/logout" method="post"><SubmitButton className="pill" type="submit">Sign out</SubmitButton></form>
           </div>
         </div>
         {tabs && (
