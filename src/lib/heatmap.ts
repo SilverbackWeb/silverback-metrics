@@ -4,7 +4,7 @@
  * in Google Maps for a searcher standing there. Results come back one point at a time to
  * /api/ingest/dataforseo/heatmap, so no request ever waits on DataForSEO.
  */
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { randomToken } from "./password";
 import { MAPS_DEPTH, findMaps } from "./dataforseo";
@@ -101,9 +101,11 @@ export async function heatmapsDue(baseUrl: string) {
 }
 
 /** Latest scan per keyword + location, with its points and the scan before it (for "average rank was"). */
-export async function latestScans(clientId: string) {
+/** The newest scan per keyword and location; with asOf, the newest made before that instant (a past month). */
+export async function latestScans(clientId: string, asOf?: Date) {
   const scans = await db.select().from(schema.heatmapScans)
-    .where(and(eq(schema.heatmapScans.clientId, clientId), gt(schema.heatmapScans.createdAt, new Date(Date.now() - 400 * DAY))))
+    .where(and(eq(schema.heatmapScans.clientId, clientId), gt(schema.heatmapScans.createdAt, new Date((asOf?.getTime() ?? Date.now()) - 400 * DAY)),
+      asOf ? lt(schema.heatmapScans.createdAt, asOf) : undefined))
     .orderBy(desc(schema.heatmapScans.createdAt));
   const kws = await db.select().from(schema.rankKeywords).where(eq(schema.rankKeywords.clientId, clientId));
   const name = new Map(kws.map((k) => [k.id, k.keyword]));

@@ -4,13 +4,20 @@ import { hasDataForSeo } from "@/lib/dataforseo";
 import { trackedTable } from "@/lib/seo";
 import { latestScans } from "@/lib/heatmap";
 import { ClientShell } from "@/components/ClientShell";
+import { resolveMonth } from "@/lib/queries";
+import { currentMonth, monthLabel, monthRange } from "@/lib/reports";
 import { HeatMap, KeywordControls, LocationsForm, TrackedTable } from "@/components/Rankings";
 
-export default async function Local({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; hm?: string; saved?: string }> }) {
+export default async function Local({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; hm?: string; saved?: string; m?: string }> }) {
   const { clientId } = await params;
-  const { e, hm, saved } = await searchParams;
+  const { e, hm, saved, m } = await searchParams;
   const { client, user } = await requireClient(clientId);
-  const [tracked, scans] = await Promise.all([trackedTable(client.id), latestScans(client.id)]);
+  const mo = resolveMonth(m, client.timezone);
+  const past = mo.ym !== currentMonth(client.timezone);
+  const end = monthRange(mo.ym, client.timezone).end; // a past month shows the rankings as of its last day
+  const [tracked, scans] = await Promise.all([
+    trackedTable(client.id, past ? end.toISOString().slice(0, 10) : undefined), latestScans(client.id, past ? end : undefined),
+  ]);
   const when = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const connected = hasDataForSeo();
   const hasPlaces = Object.keys(client.gbpPlaces).length > 0;
@@ -19,9 +26,9 @@ export default async function Local({ params, searchParams }: { params: Promise<
     placeholderName={client.name} places={client.gbpPlaces} saved={saved === "1"} />;
 
   return (
-    <ClientShell client={client} active="local" isAgency={user.isAgency}>
+    <ClientShell client={client} active="local" isAgency={user.isAgency} month={{ label: monthLabel(mo.ym), prev: mo.prev, next: mo.next, base: `/c/${client.id}/local` }}>
       <div><h1 className="vt">Local &amp; Maps</h1>
-        <p className="vsub">Where {client.name} shows up in Google Maps around {ready ? client.rankLocations.map((l) => l.split(",")[0]).join(" and ") : "each location"}.</p></div>
+        <p className="vsub">Where {client.name} shows up in Google Maps around {ready ? client.rankLocations.map((l) => l.split(",")[0]).join(" and ") : "each location"}.{past ? ` Showing rankings as of the end of ${monthLabel(mo.ym)}.` : ""}</p></div>
       {!ready && locForm}
       <section className="panel">
         <div className="ph"><h2>Google Maps rankings</h2><span>top 20 map listings · checked every week</span></div>
