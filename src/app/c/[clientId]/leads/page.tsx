@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 import Link from "next/link";
 import { requireClient } from "@/lib/access";
 import { leadsInMonth, resolveMonth } from "@/lib/queries";
@@ -34,7 +35,7 @@ export default async function Leads({ params, searchParams }: {
         <select name="type" defaultValue={sp.type ?? ""} aria-label="Lead type"><option value="">Calls and forms</option><option value="call">Calls</option><option value="form">Forms</option></select>
         <select name="status" defaultValue={sp.status ?? ""} aria-label="Status"><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>
         <input type="search" name="q" defaultValue={sp.q ?? ""} placeholder="Search name, campaign, keyword" aria-label="Search leads" />
-        <button className="btn ghost" type="submit">Filter</button>
+        <SubmitButton className="btn ghost" type="submit">Filter</SubmitButton>
       </form>
       <section className="panel">
         <div className="ph"><h2>{rows.length} lead{rows.length === 1 ? "" : "s"}</h2><span>newest first</span></div>

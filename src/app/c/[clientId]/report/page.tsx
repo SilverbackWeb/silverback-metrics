@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 /**
  * Monthly report: a print-ready (Save as PDF) summary for the client, with a written summary the team fills in.
  * Costs here are always Google ad spend only, never the team-only monthly costs (they can include our fees).
@@ -76,7 +77,7 @@ export default async function Report({ params, searchParams }: { params: Promise
             {user.isAgency && (
               <form action={saveSummary.bind(null, client.id, mo.ym)} className="noprint" style={{ display: "grid", gap: 8 }}>
                 <textarea name="summary" rows={5} defaultValue={note?.summary ?? ""} placeholder="What happened this month, what worked, what we're doing next. Blank line between paragraphs." />
-                <div className="filters"><button className="btn ghost" type="submit">Save summary</button>{sp.saved && <span className="vsub" style={{ margin: 0 }}>Saved.</span>}<span className="vsub" style={{ margin: 0 }}>Only the team can edit this; the client sees it.</span></div>
+                <div className="filters"><SubmitButton className="btn ghost" type="submit">Save summary</SubmitButton>{sp.saved && <span className="vsub" style={{ margin: 0 }}>Saved.</span>}<span className="vsub" style={{ margin: 0 }}>Only the team can edit this; the client sees it.</span></div>
               </form>
             )}
           </section>

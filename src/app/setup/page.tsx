@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 /**
  * First-time setup: creates the first Silverback admin login. Needs SETUP_KEY and only
  * works while no agency user exists yet, so it can't be used to take over the app later.
@@ -43,7 +44,7 @@ export default async function SetupPage({ searchParams }: { searchParams: Promis
         <label className="field" htmlFor="name">Your name<input id="name" name="name" autoComplete="name" /></label>
         <label className="field" htmlFor="email">Email<input id="email" name="email" type="email" autoComplete="email" required /></label>
         <label className="field" htmlFor="password">Password (10+ characters)<input id="password" name="password" type="password" minLength={10} autoComplete="new-password" required /></label>
-        <button className="btn" type="submit">Create admin</button>
+        <SubmitButton className="btn" type="submit">Create admin</SubmitButton>
       </form>
     </main>
   );

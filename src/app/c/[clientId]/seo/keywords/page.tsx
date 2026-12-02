@@ -1,3 +1,4 @@
+import { SubmitButton } from "@/components/SubmitButton";
 /** Every keyword the site ranks for in Google's top 100: sortable, filterable, downloadable. */
 import Link from "next/link";
 import { requireClient } from "@/lib/access";
@@ -44,7 +45,7 @@ export default async function AllKeywords({ params, searchParams }: { params: Pr
             {f !== "all" && <input type="hidden" name="f" value={f} />}
             {sort !== "volume" && <input type="hidden" name="sort" value={sort} />}
             <input type="search" name="q" defaultValue={q} placeholder="Find a keyword" aria-label="Find a keyword" />
-            <button className="pill" type="submit">Search</button>
+            <SubmitButton className="pill" type="submit">Search</SubmitButton>
             <a className="pill" href={`/c/${client.id}/seo/keywords.csv`} download>Download CSV</a>
           </form>
           <div className="tbl"><table>
