@@ -69,7 +69,8 @@ export function classify(t: Touch | null | undefined): Channel {
 
   if (t.gclid || t.gbraid || t.wbraid) return "google_ads";
   if (source === "google" && ["cpc", "ppc", "paid", "paidsearch"].includes(medium)) return "google_ads";
-  if (medium === "gbp" || campaign.startsWith("gbp")) return "gbp";
+  // "gmb" (Google My Business) is the old name some profiles' links still use.
+  if (medium === "gbp" || medium === "gmb" || campaign.startsWith("gbp") || campaign.startsWith("gmb")) return "gbp";
   if (t.fbclid && !medium) return "paid_social";
   if (["paid_social", "paidsocial", "cpm", "paid-social"].includes(medium)) return "paid_social";
   if (t.msclkid) return "microsoft_ads";

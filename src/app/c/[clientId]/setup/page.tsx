@@ -13,6 +13,7 @@ import { cleanDomain } from "@/lib/util";
 import { parseEmailList } from "@/lib/alerts";
 import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
 import { ago, verifyChecks } from "@/lib/verify";
+import { IMPORT_SOURCE, parseCsv, sheetRowsToLeads } from "@/lib/sheet-import";
 import { CHANNEL_ORDER, costsForMonth, currentMonth, money, monthLabel } from "@/lib/reports";
 
 const FLASH = "sbm_flash";
@@ -99,6 +100,27 @@ async function saveAlerts(clientId: string, form: FormData) {
   redirect(`/c/${clientId}/setup?a=saved#alerts`);
 }
 
+async function importSheet(clientId: string, form: FormData) {
+  "use server";
+  const { client, user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  const file = form.get("file");
+  const text = file && typeof file === "object" && "text" in file ? await file.text() : "";
+  const { leads, skipped, missing } = sheetRowsToLeads(parseCsv(text), client.timezone);
+  if (missing.length) redirect(`/c/${clientId}/setup?i=bad#import`);
+  const [site] = await db.select({ id: schema.sites.id }).from(schema.sites).where(eq(schema.sites.clientId, client.id)).limit(1);
+  let added = 0;
+  for (let k = 0; k < leads.length; k += 50) {
+    const rows = leads.slice(k, k + 50).map((l) => ({
+      ...l, clientId: client.id, siteId: site?.id ?? null, source: IMPORT_SOURCE,
+      valueCents: l.status === "spam" ? null : client.defaultFormValueCents || null,
+    }));
+    const done = await db.insert(schema.leads).values(rows).onConflictDoNothing().returning({ id: schema.leads.id });
+    added += done.length;
+  }
+  redirect(`/c/${clientId}/setup?i=${added}-${leads.length - added}-${skipped}#import`);
+}
+
 async function saveCost(clientId: string, form: FormData) {
   "use server";
   const { user } = await requireClient(clientId);
@@ -135,9 +157,10 @@ async function syncGoogleNow(clientId: string) {
 }
 
 
-export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string; c?: string }> }) {
+export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string; c?: string; i?: string }> }) {
   const { clientId } = await params;
-  const { e, g, google, a, c } = await searchParams;
+  const { e, g, google, a, c, i } = await searchParams;
+  const [imported, alreadyHad, unreadable] = (i ?? "").split("-").map(Number);
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
   const base = await appUrl();
@@ -237,6 +260,17 @@ export default async function Setup({ params, searchParams }: { params: Promise<
           <div className="filters"><SubmitButton className="btn" type="submit">Save</SubmitButton></div>
         </form>
         {a === "saved" && <p className="notice">Saved.</p>}
+      </section>
+
+      <section className="panel" id="import">
+        <div className="ph"><h2>Import past leads</h2><span>from the old Google Sheets lead tracker</span></div>
+        <p style={{ margin: 0, fontSize: 14 }}>In the client&apos;s lead sheet, open the <b>Leads</b> tab and choose File, Download, Comma-separated values (.csv). Upload that file here. Leads keep their original date and tracking (UTMs, landing page, referrer, gclid). Importing the same file again skips leads already brought in, and no lead emails are sent.</p>
+        <form action={importSheet.bind(null, client.id)} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <input type="file" name="file" accept=".csv,text/csv" required />
+          <SubmitButton className="btn" type="submit">Import leads</SubmitButton>
+        </form>
+        {i === "bad" && <p className="notice">That file doesn&apos;t look like the Leads tab: it needs the &quot;Lead ID&quot; and &quot;Received At&quot; columns.</p>}
+        {i && i !== "bad" && <p className="notice">Imported {imported} lead{imported === 1 ? "" : "s"}.{alreadyHad ? ` ${alreadyHad} were already here and were skipped.` : ""}{unreadable ? ` ${unreadable} rows had no ID or date and were skipped.` : ""}</p>}
       </section>
 
       <section className="panel" id="costs">
