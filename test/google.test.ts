@@ -45,6 +45,15 @@ describe("Google sync", () => {
       const body = init?.body ? String(init.body) : "";
       const json = (j: object) => new Response(JSON.stringify(j));
       if (url.includes("oauth2.googleapis.com/token")) return json({ access_token: "at", expires_in: 3600 });
+      if (url.includes("customers:listAccessibleCustomers")) return json({ resourceNames: ["customers/1112223333", "customers/6838149858"] });
+      if (url.includes("6838149858/googleAds:search")) {
+        // A separate LSA account not under the MCC: only reachable with itself as login-customer-id.
+        if ((init?.headers as Record<string, string>)["login-customer-id"] !== "6838149858") return new Response(JSON.stringify({ error: { message: "denied" } }), { status: 403 });
+        const q = JSON.parse(body).query as string;
+        if (q.includes("FROM customer")) return json({ results: [{ customer: { id: "6838149858", descriptiveName: "EE Local Services", manager: false, autoTaggingEnabled: true } }] });
+        if (q.includes("local_services_lead")) return json({ results: [] });
+        return json({ results: [{ segments: { date: "2026-11-20" }, campaign: { id: "19982448667", name: "LocalServicesCampaign", advertisingChannelType: "LOCAL_SERVICES" }, metrics: { impressions: "78", clicks: "9", costMicros: "115050000", conversions: 0 } }] });
+      }
       if (url.includes("googleAds:search")) {
         const q = JSON.parse(body).query as string;
         if (q.includes("customer_client")) return json({ results: [{ customerClient: { id: "1234567890", descriptiveName: "Exceptional Electric", manager: false, status: "ENABLED" } }] });
@@ -94,6 +103,19 @@ describe("Google sync", () => {
     const ints = await db.select().from(schema.integrations);
     expect(ints.every((i) => i.lastSyncAt && !i.lastSyncError)).toBe(true);
     expect(await googleHourly()).toEqual([]); // not due again yet
+  });
+
+  it("syncs a separate Local Services account that isn't under the MCC", async () => {
+    const db = holder.db!;
+    await db.insert(schema.integrations).values({ clientId, kind: "google_ads", externalId: "6838149858", config: { lsa: true } });
+    const { syncClient } = await import("@/lib/google-sync");
+    await syncClient(clientId);
+    const lsaRow = (await db.select().from(schema.adsDaily).where(eq(schema.adsDaily.campaignId, "19982448667")))[0];
+    expect(lsaRow).toMatchObject({ costMicros: 115050000, channelType: "LOCAL_SERVICES" });
+    const lsaInt = (await db.select().from(schema.integrations).where(eq(schema.integrations.externalId, "6838149858")))[0];
+    expect(lsaInt.lastSyncError).toBeNull();
+    const { listAdsAccounts } = await import("@/lib/google");
+    expect((await listAdsAccounts()).map((a) => a.id)).toEqual(["6838149858", "1234567890"]);
   });
 
   it("Setup shows the account pickers once Google is connected", async () => {

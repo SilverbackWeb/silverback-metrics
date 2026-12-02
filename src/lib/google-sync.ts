@@ -54,7 +54,7 @@ export function adsAccountSettings(rows: Row[]) {
 async function syncAds(client: typeof schema.clients.$inferSelect, customerId: string) {
   const res = await gaql(customerId, `SELECT segments.date, campaign.id, campaign.name, campaign.advertising_channel_type,
     metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions
-    FROM campaign WHERE segments.date DURING LAST_30_DAYS AND metrics.impressions > 0`);
+    FROM campaign WHERE segments.date BETWEEN '${iso(new Date(Date.now() - 40 * DAY))}' AND '${iso(new Date())}' AND metrics.impressions > 0`);
   const rows = adsRows(client.id, res);
   if (rows.length) await db.insert(schema.adsDaily).values(rows).onConflictDoUpdate({
     target: [schema.adsDaily.clientId, schema.adsDaily.day, schema.adsDaily.campaignId],
@@ -63,7 +63,7 @@ async function syncAds(client: typeof schema.clients.$inferSelect, customerId: s
 
   // Local Services Ads leads live in the same Ads account. Accounts without LSA just return nothing.
   if (rows.some((r) => r.channelType === "LOCAL_SERVICES")) {
-    const since = new Date(Date.now() - 30 * DAY).toISOString().slice(0, 19).replace("T", " ");
+    const since = new Date(Date.now() - 40 * DAY).toISOString().slice(0, 19).replace("T", " ");
     const leads = await gaql(customerId, `SELECT local_services_lead.resource_name, local_services_lead.id, local_services_lead.lead_type,
       local_services_lead.contact_details, local_services_lead.lead_status, local_services_lead.creation_date_time,
       local_services_lead.lead_charged, local_services_lead.category_id
