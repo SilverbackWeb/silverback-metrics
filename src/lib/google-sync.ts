@@ -1,7 +1,7 @@
-/** Nightly pulls from Google Ads (incl. Local Services) and Search Console, per client. */
+/** Nightly pulls from Google Ads (incl. Local Services), Search Console and GA4, per client. */
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { connection, gaql, gsc } from "./google";
+import { connection, ga4Report, gaql, gsc } from "./google";
 
 const DAY = 864e5;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -45,6 +45,12 @@ export function lsaLeads(client: { id: string; timezone: string; defaultCallValu
   });
 }
 
+/** Account settings the Verify screen checks: auto-tagging and the account-level final URL suffix. */
+export function adsAccountSettings(rows: Row[]) {
+  const c = rows[0]?.customer ?? {};
+  return { autoTagging: typeof c.autoTaggingEnabled === "boolean" ? c.autoTaggingEnabled : false, finalUrlSuffix: (c.finalUrlSuffix as string | undefined) || null };
+}
+
 async function syncAds(client: typeof schema.clients.$inferSelect, customerId: string) {
   const res = await gaql(customerId, `SELECT segments.date, campaign.id, campaign.name, campaign.advertising_channel_type,
     metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions
@@ -85,16 +91,47 @@ async function syncGsc(clientId: string, site: string) {
   if (top.length) await db.insert(schema.gscTop).values(top).onConflictDoNothing();
 }
 
+/** GA4 runReport rows (date, sessionDefaultChannelGroup) -> ga4_daily rows. */
+export function ga4Rows(clientId: string, report: Row) {
+  return ((report.rows ?? []) as Row[]).map((r) => {
+    const d = String(r.dimensionValues?.[0]?.value ?? "");
+    const m = (i: number) => Number(r.metricValues?.[i]?.value ?? 0);
+    return {
+      clientId, day: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`, channelGroup: String(r.dimensionValues?.[1]?.value || "Unassigned"),
+      sessions: Math.round(m(0)), users: Math.round(m(1)), engagedSessions: Math.round(m(2)), keyEvents: m(3),
+    };
+  }).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.day));
+}
+
+async function syncGa4(clientId: string, propertyId: string) {
+  const report = await ga4Report(propertyId, {
+    dateRanges: [{ startDate: "35daysAgo", endDate: "yesterday" }],
+    dimensions: [{ name: "date" }, { name: "sessionDefaultChannelGroup" }],
+    metrics: [{ name: "sessions" }, { name: "totalUsers" }, { name: "engagedSessions" }, { name: "keyEvents" }],
+    limit: 5000,
+  });
+  const rows = ga4Rows(clientId, report);
+  if (rows.length) await db.insert(schema.ga4Daily).values(rows).onConflictDoUpdate({
+    target: [schema.ga4Daily.clientId, schema.ga4Daily.day, schema.ga4Daily.channelGroup],
+    set: { sessions: sql`excluded.sessions`, users: sql`excluded.users`, engagedSessions: sql`excluded.engaged_sessions`, keyEvents: sql`excluded.key_events` },
+  });
+}
+
 /** Sync one client's Google integrations, recording success or the error on each. */
 export async function syncClient(clientId: string) {
   const [client] = await db.select().from(schema.clients).where(eq(schema.clients.id, clientId)).limit(1);
   if (!client) return;
   const ints = await db.select().from(schema.integrations)
-    .where(and(eq(schema.integrations.clientId, clientId), inArray(schema.integrations.kind, ["google_ads", "gsc"])));
+    .where(and(eq(schema.integrations.clientId, clientId), inArray(schema.integrations.kind, ["google_ads", "gsc", "ga4"])));
   for (const i of ints) {
     if (!i.externalId) continue;
     try {
-      if (i.kind === "google_ads") await syncAds(client, i.externalId);
+      if (i.kind === "google_ads") {
+        await syncAds(client, i.externalId);
+        const settings = adsAccountSettings(await gaql(i.externalId, "SELECT customer.auto_tagging_enabled, customer.final_url_suffix FROM customer"));
+        await db.update(schema.integrations).set({ config: { ...i.config, ...settings } }).where(eq(schema.integrations.id, i.id));
+      }
+      else if (i.kind === "ga4") await syncGa4(client.id, i.externalId);
       else await syncGsc(client.id, i.externalId);
       await db.update(schema.integrations).set({ lastSyncAt: new Date(), lastSyncError: null }).where(eq(schema.integrations.id, i.id));
     } catch (e) {
@@ -107,7 +144,7 @@ export async function syncClient(clientId: string) {
 export async function googleHourly(n = 3) {
   if (!(await connection())) return [];
   const due = await db.selectDistinct({ clientId: schema.integrations.clientId }).from(schema.integrations)
-    .where(and(inArray(schema.integrations.kind, ["google_ads", "gsc"]), sql`${schema.integrations.externalId} is not null`,
+    .where(and(inArray(schema.integrations.kind, ["google_ads", "gsc", "ga4"]), sql`${schema.integrations.externalId} is not null`,
       or(isNull(schema.integrations.lastSyncAt), lt(schema.integrations.lastSyncAt, new Date(Date.now() - 20 * 3600e3)))))
     .limit(n);
   for (const d of due) await syncClient(d.clientId);

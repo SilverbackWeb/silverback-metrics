@@ -1,6 +1,6 @@
 /**
  * Silverback's single Google connection. The team signs in once with the agency Google account
- * (the one that manages the Ads MCC and has access to each client's Search Console). The refresh
+ * (the one that manages the Ads MCC and has access to each client's Search Console and GA4 property). The refresh
  * token is stored encrypted; each sync swaps it for a short-lived access token.
  *
  * Secrets: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_ADS_DEVELOPER_TOKEN,
@@ -13,7 +13,11 @@ export const SCOPES = [
   "openid", "email",
   "https://www.googleapis.com/auth/adwords",
   "https://www.googleapis.com/auth/webmasters.readonly",
+  "https://www.googleapis.com/auth/analytics.readonly",
 ];
+export const GA4_SCOPE = "https://www.googleapis.com/auth/analytics.readonly";
+/** True when the saved sign-in predates GA4 and needs a reconnect to add Analytics. */
+export const missingGa4Scope = (scopes: string | null | undefined) => !(scopes ?? "").split(/\s+/).includes(GA4_SCOPE);
 
 export function googleConfigured() {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
@@ -149,4 +153,37 @@ export async function listGscSites(): Promise<string[]> {
   const j = await gsc("sites");
   return ((j.siteEntry ?? []) as { siteUrl: string; permissionLevel: string }[])
     .filter((s) => s.permissionLevel !== "siteUnverifiedUser").map((s) => s.siteUrl).sort();
+}
+
+// ---- Google Analytics 4 ----
+async function gaFetch(url: string, body?: object) {
+  const res = await fetch(url, {
+    method: body ? "POST" : "GET",
+    headers: { authorization: `Bearer ${await accessToken()}`, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await res.json().catch(() => ({})) as Row;
+  if (!res.ok) throw new Error(`Google Analytics: ${j.error?.message ?? res.status}`);
+  return j;
+}
+
+/** GA4 properties the agency account can read, for the Setup tab picker. id is digits only. */
+export async function listGa4Properties(): Promise<{ id: string; name: string }[]> {
+  const out: { id: string; name: string }[] = [];
+  let pageToken = "";
+  for (let i = 0; i < 5; i++) {
+    const j = await gaFetch(`https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`);
+    for (const a of (j.accountSummaries ?? []) as Row[]) {
+      for (const p of (a.propertySummaries ?? []) as Row[]) {
+        out.push({ id: digits(p.property), name: `${p.displayName ?? p.property}${a.displayName ? ` (${a.displayName})` : ""}` });
+      }
+    }
+    if (!j.nextPageToken) break;
+    pageToken = j.nextPageToken;
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function ga4Report(propertyId: string, body: object) {
+  return gaFetch(`https://analyticsdata.googleapis.com/v1beta/properties/${digits(propertyId)}:runReport`, body);
 }

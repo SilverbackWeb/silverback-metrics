@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { hashPassword, verifyPassword, tempPassword } from "@/lib/password";
 import { permissions } from "@/lib/access";
-import { byChannel, byWeek, monthRange, summarize, topLandingPages, type ReportLead } from "@/lib/reports";
+import { byChannel, byWeek, channelRoi, costsForMonth, monthRange, roiPct, summarize, topLandingPages, type ReportLead } from "@/lib/reports";
 import { journeySteps } from "@/lib/journey";
 import { parseDollars, cleanDomain } from "@/lib/util";
 
@@ -39,6 +39,27 @@ describe("reports", () => {
     expect(byChannel(leads).map((r) => [r.channel, r.leads])).toEqual([["google_ads", 2], ["gbp", 2]]);
     expect(byWeek(leads, "America/Chicago", 31).map((w) => w.total)).toEqual([0, 3, 0, 1]);
     expect(topLandingPages(leads)[0]).toEqual(["/roof/", 4]);
+  });
+  it("carries a monthly cost forward until a newer one replaces it", () => {
+    const rows = [
+      { channel: "organic_search", fromMonth: "2026-06", monthlyCents: 100000 },
+      { channel: "organic_search", fromMonth: "2026-10", monthlyCents: 150000 },
+      { channel: "paid_social", fromMonth: "2026-08", monthlyCents: 50000 },
+      { channel: "paid_social", fromMonth: "2026-10", monthlyCents: 0 },
+    ];
+    expect([...costsForMonth(rows, "2026-05")]).toEqual([]);
+    expect([...costsForMonth(rows, "2026-09")]).toEqual([["organic_search", 100000], ["paid_social", 50000]]);
+    expect([...costsForMonth(rows, "2026-12")]).toEqual([["organic_search", 150000]]);
+  });
+  it("works out cost per lead and return by channel", () => {
+    const r = channelRoi(leads, new Map([["google_ads", 60000], ["paid_social", 20000]]));
+    expect(r.rows.map((x) => [x.channel, x.leads, x.costCents, x.costPerLeadCents, x.costPerQualifiedCents, x.roi])).toEqual([
+      ["google_ads", 2, 60000, 30000, 60000, 1900],
+      ["gbp", 2, 0, null, null, null],
+      ["paid_social", 0, 20000, null, null, -100],
+    ]);
+    expect(r.total).toMatchObject({ costCents: 80000, paidLeads: 2, costPerLeadCents: 40000, costPerQualifiedCents: 80000, paidWonCents: 1200000, roi: 1400 });
+    expect(roiPct(0, 0)).toBeNull();
   });
   it("month range uses the client's time zone", () => {
     const { start, end } = monthRange("2026-11", "America/Chicago");

@@ -1,15 +1,18 @@
 /** Team-only: install codes, automatic health checks, and logins for this client. */
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireClient, type Role } from "@/lib/access";
 import { hashPassword, tempPassword } from "@/lib/password";
 import { ClientShell } from "@/components/ClientShell";
-import { connection, digits, googleConfigured, listAdsAccounts, listGscSites } from "@/lib/google";
+import { connection, digits, googleConfigured, listAdsAccounts, listGa4Properties, listGscSites, missingGa4Scope } from "@/lib/google";
 import { syncClient } from "@/lib/google-sync";
 import { cleanDomain } from "@/lib/util";
 import { parseEmailList } from "@/lib/alerts";
+import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
+import { ago, verifyChecks } from "@/lib/verify";
+import { CHANNEL_ORDER, costsForMonth, currentMonth, money, monthLabel } from "@/lib/reports";
 
 const FLASH = "sbm_flash";
 
@@ -73,9 +76,10 @@ async function saveGoogle(clientId: string, form: FormData) {
   "use server";
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
-  for (const kind of ["google_ads", "gsc"] as const) {
+  for (const kind of ["google_ads", "gsc", "ga4"] as const) {
+    if (!form.has(kind)) continue; // GA4 picker is hidden until Google is reconnected with Analytics access
     const v = String(form.get(kind) ?? "").trim();
-    const ext = kind === "google_ads" ? digits(v) : v;
+    const ext = kind === "gsc" ? v : digits(v);
     await db.delete(schema.integrations).where(and(eq(schema.integrations.clientId, client.id), eq(schema.integrations.kind, kind)));
     if (ext) await db.insert(schema.integrations).values({ clientId: client.id, kind, externalId: ext });
   }
@@ -91,6 +95,33 @@ async function saveAlerts(clientId: string, form: FormData) {
   redirect(`/c/${clientId}/setup?a=saved#alerts`);
 }
 
+async function saveCost(clientId: string, form: FormData) {
+  "use server";
+  const { user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  const channel = String(form.get("channel") ?? "");
+  const fromMonth = String(form.get("fromMonth") ?? "");
+  const dollars = Number(String(form.get("amount") ?? "").replace(/[$,\s]/g, ""));
+  if (!(channel in CHANNEL_LABELS) || !/^\d{4}-\d{2}$/.test(fromMonth) || !Number.isFinite(dollars) || dollars < 0 || dollars > 10_000_000) {
+    redirect(`/c/${clientId}/setup?c=bad#costs`);
+  }
+  const note = String(form.get("note") ?? "").trim().slice(0, 200) || null;
+  const row = { clientId, channel, fromMonth, monthlyCents: Math.round(dollars * 100), note, updatedAt: new Date() };
+  await db.insert(schema.channelCosts).values(row).onConflictDoUpdate({
+    target: [schema.channelCosts.clientId, schema.channelCosts.channel, schema.channelCosts.fromMonth],
+    set: { monthlyCents: row.monthlyCents, note: row.note, updatedAt: row.updatedAt },
+  });
+  redirect(`/c/${clientId}/setup?c=saved#costs`);
+}
+
+async function removeCost(clientId: string, channel: string, fromMonth: string) {
+  "use server";
+  const { user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  await db.delete(schema.channelCosts).where(and(eq(schema.channelCosts.clientId, clientId), eq(schema.channelCosts.channel, channel), eq(schema.channelCosts.fromMonth, fromMonth)));
+  redirect(`/c/${clientId}/setup#costs`);
+}
+
 async function syncGoogleNow(clientId: string) {
   "use server";
   const { client, user } = await requireClient(clientId);
@@ -99,15 +130,10 @@ async function syncGoogleNow(clientId: string) {
   redirect(`/c/${clientId}/setup?g=synced#google`);
 }
 
-function ago(d: Date | null) {
-  if (!d) return null;
-  const m = Math.round((Date.now() - d.getTime()) / 60000);
-  return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
-}
 
-export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string }> }) {
+export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string; c?: string }> }) {
   const { clientId } = await params;
-  const { e, g, google, a } = await searchParams;
+  const { e, g, google, a, c } = await searchParams;
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
   const base = await appUrl();
@@ -128,38 +154,59 @@ export default async function Setup({ params, searchParams }: { params: Promise<
   const gConfigured = googleConfigured();
   const gConn = gConfigured ? await connection() : null;
   const ints = await db.select().from(schema.integrations).where(eq(schema.integrations.clientId, client.id));
-  const adsInt = ints.find((i) => i.kind === "google_ads"), gscInt = ints.find((i) => i.kind === "gsc");
-  let adsAccounts: { id: string; name: string }[] = [], gscSites: string[] = [], listError: string | null = null;
+  const adsInt = ints.find((i) => i.kind === "google_ads"), gscInt = ints.find((i) => i.kind === "gsc"), ga4Int = ints.find((i) => i.kind === "ga4");
+  const needsGa4 = !!gConn && missingGa4Scope(gConn.scopes);
+  let adsAccounts: { id: string; name: string }[] = [], gscSites: string[] = [], ga4Props: { id: string; name: string }[] = [], listError: string | null = null, ga4Error: string | null = null;
   if (gConn) {
-    try { [adsAccounts, gscSites] = await Promise.all([listAdsAccounts().catch((x) => { listError = (x as Error).message; return []; }), listGscSites()]); }
-    catch (x) { listError = (x as Error).message; }
+    try {
+      [adsAccounts, gscSites, ga4Props] = await Promise.all([
+        listAdsAccounts().catch((x) => { listError = (x as Error).message; return []; }),
+        listGscSites(),
+        needsGa4 ? Promise.resolve([]) : listGa4Properties().catch((x) => { ga4Error = (x as Error).message; return []; }),
+      ]);
+    } catch (x) { listError = (x as Error).message; }
   }
   const domain = sites[0]?.domain ? cleanDomain(sites[0].domain) : client.website ? cleanDomain(client.website) : "";
   const gscGuess = gscInt?.externalId ?? gscSites.find((u) => cleanDomain(u.replace(/^sc-domain:/, "")) === domain) ?? "";
-  const day = 864e5;
+  const siteIds = sites.map((x) => x.id);
+  const [[testLead], [spendDay], [gscDay], [gbpVisit], [gaDay]] = await Promise.all([
+    db.select({ at: schema.leads.createdAt }).from(schema.leads)
+      .where(and(eq(schema.leads.clientId, client.id), sql`lower(${schema.leads.utmSource}) = 'test'`)).orderBy(desc(schema.leads.createdAt)).limit(1),
+    db.select({ day: sql<string | null>`max(${schema.adsDaily.day})::text` }).from(schema.adsDaily).where(and(eq(schema.adsDaily.clientId, client.id), sql`${schema.adsDaily.costMicros} > 0`)),
+    db.select({ day: sql<string | null>`max(${schema.gscDaily.day})::text` }).from(schema.gscDaily).where(eq(schema.gscDaily.clientId, client.id)),
+    siteIds.length
+      ? db.select({ at: sql<Date | null>`max(${schema.touches.ts})` }).from(schema.touches).where(and(inArray(schema.touches.siteId, siteIds), eq(schema.touches.channel, "gbp")))
+      : Promise.resolve([{ at: null }]),
+    db.select({ day: sql<string | null>`max(${schema.ga4Daily.day})::text` }).from(schema.ga4Daily).where(eq(schema.ga4Daily.clientId, client.id)),
+  ]);
+  const adsCfg = (adsInt?.config ?? {}) as { autoTagging?: boolean; finalUrlSuffix?: string | null };
+  const clientFacts = {
+    now: new Date(),
+    lastLeadAt: last?.createdAt ?? null, leadsWithSource: withAttr.n, lastTestLeadAt: testLead?.at ?? null, lastCallAt: lastCall?.createdAt ?? null,
+    ads: adsInt ? { connected: !!adsInt.externalId, lastSyncAt: adsInt.lastSyncAt, error: adsInt.lastSyncError, lastSpendDay: spendDay?.day ?? null,
+      autoTagging: typeof adsCfg.autoTagging === "boolean" ? adsCfg.autoTagging : null, finalUrlSuffix: adsCfg.finalUrlSuffix ?? null } : null,
+    gsc: gscInt ? { connected: !!gscInt.externalId, lastSyncAt: gscInt.lastSyncAt, error: gscInt.lastSyncError, lastDay: gscDay?.day ?? null } : null,
+    ga4: { connected: !!ga4Int?.externalId, lastSyncAt: ga4Int?.lastSyncAt ?? null, error: ga4Int?.lastSyncError ?? null, lastDay: gaDay?.day ?? null, needsReconnect: needsGa4 },
+    lastGbpVisitAt: gbpVisit?.at ? new Date(gbpVisit.at) : null,
+  };
+  const costs = await db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, client.id))
+    .orderBy(schema.channelCosts.channel, desc(schema.channelCosts.fromMonth));
+  const thisMonth = currentMonth(client.timezone);
+  const activeNow = costsForMonth(costs, thisMonth);
 
   return (
     <ClientShell client={client} active="setup" isAgency>
       <div><h1 className="vt">Setup &amp; verify</h1><p className="vsub">Only the Silverback team sees this tab. Follow docs/ONBOARDING.md, then check that every line here is green.</p></div>
       {sites.map((s) => {
-        const checks: [keyof typeof col, string, string][] = [
-          [s.lastSeenAt && Date.now() - s.lastSeenAt.getTime() < day ? "good" : s.lastSeenAt ? "warn" : "bad", "Tracking code is on the site",
-            s.lastSeenAt ? `Last heard from ${ago(s.lastSeenAt)}` : "Not seen yet. Paste the snippet in the site header and load a page."],
-          [s.lastFieldSeenAt && Date.now() - s.lastFieldSeenAt.getTime() < 7 * day ? "good" : "bad", "Hidden sb_data field found on a form",
-            s.lastFieldSeenAt ? `Last found ${ago(s.lastFieldSeenAt)}` : "Not found yet. Add a Hidden field with ID sb_data to each Elementor form."],
-          [last ? (withAttr.n > 0 ? "good" : "warn") : "bad", "Leads arriving with their source",
-            last ? `${withAttr.n} lead${withAttr.n === 1 ? "" : "s"} with tracking data · last lead ${ago(last.createdAt)}` : "No leads yet. Submit a test lead with ?utm_source=test on the URL."],
-          [lastCall ? "good" : "warn", "CallRail calls arriving",
-            lastCall ? `Last call ${ago(lastCall.createdAt)}` : "No calls yet. Skip this if the client doesn't use CallRail."],
-        ];
+        const checks = verifyChecks({ ...clientFacts, site: s, gbpLinkExample: `https://${cleanDomain(s.domain)}/?utm_source=google&utm_medium=organic&utm_campaign=gbp` });
         const hook = `${base}/api/ingest/elementor/${s.siteKey}?token=${s.ingestToken}`;
         const callHook = `${base}/api/ingest/callrail/${s.siteKey}?token=${s.ingestToken}`;
         const formHook = `${base}/api/ingest/form/${s.siteKey}?token=${s.ingestToken}`;
         return (
           <div className="cols" key={s.id}>
-            <section className="panel"><div className="ph"><h2>Health checks · {s.domain}</h2><span>{checks.filter((c) => c[0] === "good").length} of {checks.length} passing</span></div>
-              <div>{checks.map(([st, t, d]) => <div className="check" key={t}><i className="sd" style={{ background: col[st] }} /><div><b>{t}</b><span>{d}</span></div></div>)}</div>
-              <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Google Ads and Search Console are connected in the panel below.</p>
+            <section className="panel"><div className="ph"><h2>Verify · {s.domain}</h2><span>{checks.filter((c) => c.status === "good").length} of {checks.length} passing</span></div>
+              <div>{checks.map((c) => <div className="check" key={c.title}><i className="sd" style={{ background: col[c.status] }} /><div><b>{c.title}</b><span>{c.detail}</span></div></div>)}</div>
+              <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Green is working, yellow needs a look or doesn&apos;t apply, red is broken. Google accounts are connected in the panel below.</p>
             </section>
             <section className="panel"><div className="ph"><h2>Install</h2></div>
               <p style={{ margin: 0, fontSize: 13.5 }}>1. Paste in the site header (Elementor → Custom Code):</p>
@@ -187,8 +234,39 @@ export default async function Setup({ params, searchParams }: { params: Promise<
         {a === "saved" && <p className="notice">Saved.</p>}
       </section>
 
+      <section className="panel" id="costs">
+        <div className="ph"><h2>Monthly costs</h2><span>{activeNow.size ? `${money([...activeNow.values()].reduce((x, y) => x + y, 0))} a month right now` : "none yet"}</span></div>
+        <p style={{ margin: 0, fontSize: 14 }}>Google Ads and Local Services spend come from Google automatically. Add anything else spent on a channel, such as Facebook or Yelp spend, or your own retainer if you want to see the true return. <b>Only the team sees these:</b> client logins never see them, and their cost per lead and return use Google ad spend only. A cost repeats every month from its start month until you add a newer one for that channel (enter 0 to stop it).</p>
+        <div className="tbl"><table>
+          <thead><tr><th>Channel</th><th>From</th><th className="n">Per month</th><th className="hide-s">Note</th><th></th></tr></thead>
+          <tbody>
+            {costs.length === 0 && <tr><td colSpan={5} className="empty">No monthly costs yet.</td></tr>}
+            {costs.map((r) => (
+              <tr key={`${r.channel}-${r.fromMonth}`}>
+                <td>{CHANNEL_LABELS[r.channel as Channel] ?? r.channel}</td>
+                <td>{monthLabel(r.fromMonth)}{r.monthlyCents === 0 ? " (stopped)" : ""}</td>
+                <td className="n">{money(r.monthlyCents)}</td>
+                <td className="hide-s">{r.note ?? ""}</td>
+                <td className="n"><form action={removeCost.bind(null, client.id, r.channel, r.fromMonth)} style={{ display: "inline" }}><button className="pill" type="submit">Remove</button></form></td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+        <form action={saveCost.bind(null, client.id)} className="filters">
+          <select name="channel" aria-label="Channel" defaultValue="organic_search">
+            {CHANNEL_ORDER.map((ch) => <option key={ch} value={ch}>{CHANNEL_LABELS[ch]}</option>)}
+          </select>
+          <input name="amount" inputMode="decimal" placeholder="$ per month" aria-label="Dollars per month" required style={{ width: 130 }} />
+          <input name="fromMonth" type="month" defaultValue={thisMonth} aria-label="Starting month" required />
+          <input name="note" placeholder="Note, e.g. Facebook ads" aria-label="Note" />
+          <button className="btn" type="submit">Add cost</button>
+        </form>
+        {c === "saved" && <p className="notice">Saved.</p>}
+        {c === "bad" && <p className="err">Pick a channel, a starting month and a dollar amount.</p>}
+      </section>
+
       <section className="panel" id="google">
-        <div className="ph"><h2>Google Ads, Local Services &amp; Search Console</h2><span>{gConn ? `connected as ${gConn.email ?? "Google account"}` : "not connected"}</span></div>
+        <div className="ph"><h2>Google Ads, Local Services, Search Console &amp; Analytics</h2><span>{gConn ? `connected as ${gConn.email ?? "Google account"}` : "not connected"}</span></div>
         {google === "connected" && <p className="notice">Google is connected. Pick this client&apos;s accounts below.</p>}
         {google && google !== "connected" && <p className="err">Google sign-in didn&apos;t finish ({google}). Try again.</p>}
         {!gConfigured ? <p className="vsub" style={{ margin: 0 }}>The Google app keys aren&apos;t set up on the server yet.</p>
@@ -210,11 +288,23 @@ export default async function Setup({ params, searchParams }: { params: Promise<
                   {gscInt?.externalId && !gscSites.includes(gscInt.externalId) && <option value={gscInt.externalId}>{gscInt.externalId}</option>}
                   {gscSites.map((u) => <option key={u} value={u}>{u}</option>)}
                 </select></label>
+              {needsGa4 ? (
+                <p className="notice" style={{ margin: 0 }}>To add Google Analytics, reconnect Google once so it can read GA4.{" "}
+                  {user.agencyRole === "agency_admin" && <a href={`/api/google/connect?back=${encodeURIComponent(`/c/${client.id}/setup#google`)}`}>Reconnect Google</a>}</p>
+              ) : (
+                <label className="field" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>Google Analytics 4 property
+                  <select name="ga4" defaultValue={ga4Int?.externalId ?? ""}>
+                    <option value="">Not connected</option>
+                    {ga4Int?.externalId && !ga4Props.some((p) => p.id === ga4Int.externalId) && <option value={ga4Int.externalId}>{ga4Int.externalId}</option>}
+                    {ga4Props.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}
+                  </select>
+                  {ga4Error && <span className="err">{ga4Error}</span>}</label>
+              )}
               <div className="filters"><button className="btn" type="submit">Save and sync</button>
-                {(adsInt || gscInt) && <button className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</button>}</div>
+                {(adsInt || gscInt || ga4Int) && <button className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</button>}</div>
             </form>
             {g === "saved" && <p className="notice">Saved and synced.</p>}
-            {[adsInt && ["Google Ads", adsInt], gscInt && ["Search Console", gscInt]].filter(Boolean).map((x) => {
+            {[adsInt && ["Google Ads", adsInt], gscInt && ["Search Console", gscInt], ga4Int && ["Google Analytics", ga4Int]].filter(Boolean).map((x) => {
               const [label, i] = x as [string, typeof ints[number]];
               return <div className="check" key={label}><i className="sd" style={{ background: i.lastSyncError ? "var(--bad)" : i.lastSyncAt ? "var(--good)" : "var(--warn)" }} />
                 <div><b>{label}</b><span>{i.lastSyncError ? `Last sync failed: ${i.lastSyncError}` : i.lastSyncAt ? `Synced ${ago(i.lastSyncAt)} · syncs every night` : "Waiting for first sync"}</span></div></div>;

@@ -204,6 +204,29 @@ export const adsDaily = pgTable("ads_daily", {
   channelType: text("channel_type").default("").notNull(), // SEARCH, PERFORMANCE_MAX, LOCAL_SERVICES, ...
 }, (t) => [primaryKey({ columns: [t.clientId, t.day, t.campaignId] })]);
 
+/**
+ * Monthly costs we can't read from an ad platform: SEO retainer, GBP management, Meta or Yelp spend, agency fees.
+ * A row applies from fromMonth ("YYYY-MM") every month until a later row for the same channel replaces it
+ * (enter 0 to stop it). These add to the Google Ads and Local Services spend synced into ads_daily.
+ */
+export const channelCosts = pgTable("channel_costs", {
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  channel: text("channel").notNull(),
+  fromMonth: text("from_month").notNull(),
+  monthlyCents: integer("monthly_cents").notNull(),
+  note: text("note"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.clientId, t.channel, t.fromMonth] })]);
+
+/** The team's written summary for a client's monthly report (month is "YYYY-MM"). */
+export const reportNotes = pgTable("report_notes", {
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  month: text("month").notNull(),
+  summary: text("summary").default("").notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.clientId, t.month] })]);
+
 /** Silverback's one Google sign-in (agency account): covers Google Ads, Local Services, Search Console. */
 export const googleAuth = pgTable("google_auth", {
   id: text("id").primaryKey(), // always "agency"

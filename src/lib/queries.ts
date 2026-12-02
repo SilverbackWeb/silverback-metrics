@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, lt } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db, schema } from "@/db";
-import { currentMonth, monthRange, shiftMonth } from "./reports";
+import { costsForMonth, currentMonth, monthRange, shiftMonth } from "./reports";
 
 /** Resolve ?m=YYYY-MM against the client's time zone; never past the current month. */
 export function resolveMonth(param: string | undefined, tz: string) {
@@ -25,3 +25,43 @@ export async function loadLead(clientId: string, leadId: string) {
   return lead;
 }
 
+
+/**
+ * What each channel cost in a month, in cents: Google Ads and Local Services spend synced from Google,
+ * plus (only when includeMonthly) the recurring costs entered on the Setup tab. Those can include
+ * Silverback's own fees, so they are never shown to client logins: pass includeMonthly only for the team.
+ */
+export async function channelCostsInMonth(clientId: string, ym: string, tz: string, includeMonthly = false) {
+  const { start, end } = monthRange(ym, tz);
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const [spend, manual] = await Promise.all([
+    db.select({
+      lsa: sql<boolean>`${schema.adsDaily.channelType} = 'LOCAL_SERVICES'`,
+      micros: sql<number>`sum(${schema.adsDaily.costMicros})::float8`,
+    }).from(schema.adsDaily)
+      .where(and(eq(schema.adsDaily.clientId, clientId), gte(schema.adsDaily.day, day(start)), lt(schema.adsDaily.day, day(end))))
+      .groupBy(sql`1`),
+    includeMonthly ? db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, clientId)) : Promise.resolve([]),
+  ]);
+  const cost = costsForMonth(manual, ym);
+  for (const r of spend) {
+    const ch = r.lsa ? "local_services" : "google_ads";
+    cost.set(ch, (cost.get(ch) ?? 0) + Math.round((r.micros ?? 0) / 1e4));
+  }
+  return { cost, hasAdSpend: spend.length > 0, recurring: costsForMonth(manual, ym) };
+}
+
+/** GA4 visits in a month by default channel group, biggest first (empty if GA4 isn't connected). */
+export async function visitsInMonth(clientId: string, ym: string, tz: string) {
+  const { start, end } = monthRange(ym, tz);
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  return db.select({
+    channelGroup: schema.ga4Daily.channelGroup,
+    sessions: sql<number>`sum(${schema.ga4Daily.sessions})::int`,
+    engaged: sql<number>`sum(${schema.ga4Daily.engagedSessions})::int`,
+    keyEvents: sql<number>`sum(${schema.ga4Daily.keyEvents})::float8`,
+  }).from(schema.ga4Daily)
+    .where(and(eq(schema.ga4Daily.clientId, clientId), gte(schema.ga4Daily.day, day(start)), lt(schema.ga4Daily.day, day(end))))
+    .groupBy(schema.ga4Daily.channelGroup)
+    .orderBy(desc(sql`sum(${schema.ga4Daily.sessions})`));
+}

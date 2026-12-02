@@ -11,7 +11,7 @@ export type ReportLead = {
   landingPage: string | null;
 };
 
-export const CHANNEL_ORDER: Channel[] = ["google_ads", "gbp", "organic_search", "paid_social", "microsoft_ads", "email", "other_campaign", "organic_social", "referral", "direct"];
+export const CHANNEL_ORDER: Channel[] = ["google_ads", "local_services", "gbp", "organic_search", "paid_social", "microsoft_ads", "email", "other_campaign", "organic_social", "referral", "direct"];
 export const isCounted = (l: Pick<ReportLead, "status">) => l.status !== "spam";
 export const isQualified = (l: Pick<ReportLead, "status">) => l.status === "qualified" || l.status === "won";
 
@@ -118,3 +118,61 @@ export function pctChange(cur: number, prev: number) {
   if (!prev) return null;
   return Math.round(((cur - prev) / prev) * 100);
 }
+
+export type CostRow = { channel: string; fromMonth: string; monthlyCents: number };
+
+/** Each channel's recurring cost in a month: the latest entry that started on or before it. */
+export function costsForMonth(rows: CostRow[], ym: string): Map<string, number> {
+  const latest = new Map<string, CostRow>();
+  for (const r of rows) {
+    if (r.fromMonth > ym) continue;
+    const cur = latest.get(r.channel);
+    if (!cur || r.fromMonth > cur.fromMonth) latest.set(r.channel, r);
+  }
+  const out = new Map<string, number>();
+  for (const [ch, r] of latest) if (r.monthlyCents > 0) out.set(ch, r.monthlyCents);
+  return out;
+}
+
+/** (revenue - cost) / cost, as a whole percent. Null when there was no cost. */
+export function roiPct(revenueCents: number, costCents: number) {
+  return costCents > 0 ? Math.round(((revenueCents - costCents) / costCents) * 100) : null;
+}
+
+/**
+ * Leads, cost and return per channel. Cost is ad spend plus recurring costs, in cents.
+ * A channel shows if it had leads or cost, so a paid channel with zero leads still shows its spend.
+ */
+export function channelRoi(leads: ReportLead[], cost: Map<string, number>) {
+  const counted = leads.filter(isCounted);
+  const rows = CHANNEL_ORDER.map((ch) => {
+    const x = counted.filter((l) => l.channel === ch);
+    const qualified = x.filter(isQualified).length;
+    const won = x.filter((l) => l.status === "won");
+    const wonCents = won.reduce((a, l) => a + (l.saleCents ?? 0), 0);
+    const costCents = cost.get(ch) ?? 0;
+    return {
+      channel: ch, label: CHANNEL_LABELS[ch],
+      leads: x.length, qualified, won: won.length, wonCents, costCents,
+      costPerLeadCents: costCents && x.length ? Math.round(costCents / x.length) : null,
+      costPerQualifiedCents: costCents && qualified ? Math.round(costCents / qualified) : null,
+      roi: roiPct(wonCents, costCents),
+    };
+  }).filter((r) => r.leads > 0 || r.costCents > 0);
+  const costCents = rows.reduce((a, r) => a + r.costCents, 0);
+  const paid = rows.filter((r) => r.costCents > 0);
+  const paidLeads = paid.reduce((a, r) => a + r.leads, 0);
+  const paidQualified = paid.reduce((a, r) => a + r.qualified, 0);
+  const paidWonCents = paid.reduce((a, r) => a + r.wonCents, 0);
+  return {
+    rows,
+    total: {
+      costCents, paidLeads, paidQualified, paidWonCents,
+      costPerLeadCents: costCents && paidLeads ? Math.round(costCents / paidLeads) : null,
+      costPerQualifiedCents: costCents && paidQualified ? Math.round(costCents / paidQualified) : null,
+      roi: roiPct(paidWonCents, costCents),
+    },
+  };
+}
+
+export const pct = (n: number | null) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n.toLocaleString("en-US")}%`);
