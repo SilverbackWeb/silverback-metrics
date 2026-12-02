@@ -98,11 +98,12 @@ export type TrackedRow = {
 };
 
 /** Latest and previous check per keyword + location, for the tracked keywords table. */
-export async function trackedTable(clientId: string): Promise<TrackedRow[]> {
+/** asOf ("YYYY-MM-DD", exclusive): show the rankings as they stood before that day, for a past month. */
+export async function trackedTable(clientId: string, asOf?: string): Promise<TrackedRow[]> {
   const kws = await db.select().from(schema.rankKeywords).where(eq(schema.rankKeywords.clientId, clientId)).orderBy(schema.rankKeywords.createdAt);
   if (!kws.length) return [];
   const results = await db.select().from(schema.rankResults)
-    .where(inArray(schema.rankResults.keywordId, kws.map((k) => k.id))).orderBy(desc(schema.rankResults.day));
+    .where(and(inArray(schema.rankResults.keywordId, kws.map((k) => k.id)), asOf ? lt(schema.rankResults.day, asOf) : undefined)).orderBy(desc(schema.rankResults.day));
   const rows: TrackedRow[] = [];
   for (const k of kws) {
     const mine = results.filter((r) => r.keywordId === k.id);
@@ -123,9 +124,9 @@ export async function trackedTable(clientId: string): Promise<TrackedRow[]> {
 }
 
 /** Latest snapshot of ranking keywords, plus page-1 counts now and at the previous snapshot. */
-export async function rankedSummary(clientId: string) {
+export async function rankedSummary(clientId: string, asOf?: string) {
   const days = await db.selectDistinct({ day: schema.rankedKeywords.day }).from(schema.rankedKeywords)
-    .where(eq(schema.rankedKeywords.clientId, clientId)).orderBy(desc(schema.rankedKeywords.day)).limit(2);
+    .where(and(eq(schema.rankedKeywords.clientId, clientId), asOf ? lt(schema.rankedKeywords.day, asOf) : undefined)).orderBy(desc(schema.rankedKeywords.day)).limit(2);
   if (!days.length) return null;
   const load = (day: string) => db.select().from(schema.rankedKeywords)
     .where(and(eq(schema.rankedKeywords.clientId, clientId), eq(schema.rankedKeywords.day, day)));

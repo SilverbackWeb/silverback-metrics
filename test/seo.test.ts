@@ -132,6 +132,15 @@ describe("rank check and SEO page", () => {
     const csv = await (await GET(new Request("https://x/"), { params: Promise.resolve({ clientId }) })).text();
     expect(csv.split("\n")[0]).toBe("keyword,position,previous_position,change,monthly_searches,est_monthly_visits,url");
     expect(csv).toContain("electrician kirkwood,3");
+    // A past month: both tabs take the month picker and say what they show.
+    const { currentMonth, shiftMonth, monthLabel } = await import("@/lib/reports");
+    const lastMonth = shiftMonth(currentMonth("America/Chicago"), -1);
+    const pm = { params: Promise.resolve({ clientId }), searchParams: Promise.resolve({ m: lastMonth }) };
+    const seoPast = renderToString(await Seo(pm)).replace(/<!-- -->/g, "");
+    expect(seoPast).toContain(monthLabel(lastMonth));
+    expect(seoPast).toContain("Previous month");
+    const localPast = renderToString(await Local(pm)).replace(/<!-- -->/g, "");
+    expect(localPast).toContain(`as of the end of ${monthLabel(lastMonth)}`);
     const ads = renderToString(await Ads(p));
     expect(ads).toContain("Google Ads isn");
     expect(ads).toContain("Local Services Ads");
