@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db, schema } from "@/db";
-import { costsForMonth, currentMonth, monthRange, shiftMonth } from "./reports";
+import { costsForMonth, currentMonth, monthRange, shiftMonth, withDisplayChannel } from "./reports";
 
 /** Resolve ?m=YYYY-MM against the client's time zone; never past the current month. */
 export function resolveMonth(param: string | undefined, tz: string) {
@@ -10,11 +10,13 @@ export function resolveMonth(param: string | undefined, tz: string) {
   return { ym, prev: shiftMonth(ym, -1), next: ym < now ? shiftMonth(ym, 1) : null };
 }
 
+/** A month's leads, with old-tracker leads that have no source shown as "unattributed" (see displayChannel). */
 export async function leadsInMonth(clientId: string, ym: string, tz: string) {
   const { start, end } = monthRange(ym, tz);
-  return db.select().from(schema.leads)
+  const rows = await db.select().from(schema.leads)
     .where(and(eq(schema.leads.clientId, clientId), gte(schema.leads.createdAt, start), lt(schema.leads.createdAt, end)))
     .orderBy(desc(schema.leads.createdAt));
+  return rows.map(withDisplayChannel);
 }
 
 /** A lead, only if it belongs to this client. Callers must have passed requireClient(clientId). */
@@ -22,7 +24,7 @@ export async function loadLead(clientId: string, leadId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(leadId)) notFound();
   const [lead] = await db.select().from(schema.leads).where(and(eq(schema.leads.id, leadId), eq(schema.leads.clientId, clientId))).limit(1);
   if (!lead) notFound();
-  return lead;
+  return withDisplayChannel(lead);
 }
 
 
@@ -64,4 +66,20 @@ export async function visitsInMonth(clientId: string, ym: string, tz: string) {
     .where(and(eq(schema.ga4Daily.clientId, clientId), gte(schema.ga4Daily.day, day(start)), lt(schema.ga4Daily.day, day(end))))
     .groupBy(schema.ga4Daily.channelGroup)
     .orderBy(desc(sql`sum(${schema.ga4Daily.sessions})`));
+}
+
+/**
+ * Search Console by month for the last `months` months: clicks, impressions, and average position
+ * weighted by impressions (how Search Console itself averages position over a date range).
+ */
+export async function searchByMonth(clientId: string, months = 13) {
+  const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - (months - 1));
+  return db.select({
+    month: sql<string>`to_char(${schema.gscDaily.day}, 'YYYY-MM')`,
+    clicks: sql<number>`sum(${schema.gscDaily.clicks})::int`,
+    impressions: sql<number>`sum(${schema.gscDaily.impressions})::int`,
+    position: sql<number | null>`(sum(${schema.gscDaily.avgPosition} * ${schema.gscDaily.impressions}) / nullif(sum(case when ${schema.gscDaily.avgPosition} is not null then ${schema.gscDaily.impressions} end), 0))::float8`,
+    days: sql<number>`count(*)::int`,
+  }).from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, clientId), gte(schema.gscDaily.day, since.toISOString().slice(0, 10))))
+    .groupBy(sql`1`).orderBy(sql`1`);
 }

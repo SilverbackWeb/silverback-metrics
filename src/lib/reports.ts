@@ -11,7 +11,34 @@ export type ReportLead = {
   landingPage: string | null;
 };
 
-export const CHANNEL_ORDER: Channel[] = ["google_ads", "local_services", "gbp", "organic_search", "paid_social", "microsoft_ads", "email", "other_campaign", "organic_social", "referral", "direct"];
+export const CHANNEL_ORDER: Channel[] = ["google_ads", "local_services", "gbp", "organic_search", "paid_social", "microsoft_ads", "email", "other_campaign", "organic_social", "referral", "direct", "unattributed"];
+
+/** Month the new tracker replaced the old one. Leads imported from the old tracker predate it. */
+export const TRACKING_UPGRADE_LABEL = "December 2026";
+const OLD_TRACKER_SOURCE = "sheet_import"; // = IMPORT_SOURCE in sheet-import.ts
+
+/**
+ * The channel to show for a lead. A lead imported from the old tracker that classified as Direct usually means
+ * the old tracker recorded no source at all, so it shows as "Unattributed (old tracker)" rather than Direct.
+ * Display only: the stored channel is never changed.
+ */
+export function displayChannel(l: { channel: string; source: string }): string {
+  return l.source === OLD_TRACKER_SOURCE && l.channel === "direct" ? "unattributed" : l.channel;
+}
+export const withDisplayChannel = <T extends { channel: string; source: string }>(l: T): T => ({ ...l, channel: displayChannel(l) });
+
+/**
+ * Estimate of how many unattributed leads came from Google search, assuming they arrived in the same mix as
+ * website visits that month (GA4's "Organic Search" share of sessions). Always shown as an estimate and never
+ * added to the Organic Search count. Null when there is nothing to estimate or no GA4 visits.
+ */
+export function estimateOrganic(unattributed: number, visits: { channelGroup: string; sessions: number }[]) {
+  const total = visits.reduce((a, v) => a + v.sessions, 0);
+  if (!unattributed || !total) return null;
+  const organic = visits.filter((v) => v.channelGroup === "Organic Search").reduce((a, v) => a + v.sessions, 0);
+  const share = organic / total;
+  return { share, sharePct: Math.round(share * 100), leads: Math.round(unattributed * share), of: unattributed, sessions: total };
+}
 export const isCounted = (l: Pick<ReportLead, "status">) => l.status !== "spam";
 export const isQualified = (l: Pick<ReportLead, "status">) => l.status === "qualified" || l.status === "won";
 

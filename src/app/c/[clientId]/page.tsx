@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requireClient } from "@/lib/access";
-import { channelCostsInMonth, leadsInMonth, resolveMonth, visitsInMonth } from "@/lib/queries";
-import { byWeek, channelRoi, money, monthLabel, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
+import { channelCostsInMonth, leadsInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { byWeek, channelRoi, estimateOrganic, money, monthLabel, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
+import { SearchProof, UnattributedNote } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
 import { ChannelTag, Delta, Swatch, chColor, chLabel } from "@/components/ui";
 
@@ -10,10 +11,10 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
   const mo = resolveMonth((await searchParams).m, tz);
-  const [leads, prevLeads, costs, prevCosts, visits] = await Promise.all([
+  const [leads, prevLeads, costs, prevCosts, visits, search] = await Promise.all([
     leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
     channelCostsInMonth(client.id, mo.ym, tz, user.isAgency), channelCostsInMonth(client.id, mo.prev, tz, user.isAgency),
-    visitsInMonth(client.id, mo.ym, tz),
+    visitsInMonth(client.id, mo.ym, tz), searchByMonth(client.id),
   ]);
   const sessions = visits.reduce((a, v) => a + v.sessions, 0);
   const s = summarize(leads), p = summarize(prevLeads);
@@ -28,6 +29,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const prevName = monthLabel(mo.prev).split(" ")[0];
   const base = `/c/${client.id}`;
   const max = Math.max(1, ...channels.map((c) => c.leads));
+  const unattributed = channels.find((c) => c.channel === "unattributed")?.leads ?? 0;
 
   return (
     <ClientShell client={client} active="overview" isAgency={user.isAgency} month={{ label: monthLabel(mo.ym), prev: mo.prev, next: mo.next, base }}>
@@ -72,7 +74,9 @@ export default async function Overview({ params, searchParams }: { params: Promi
                 {hasCost && <><td className="n">{c.costCents ? money(c.costCents) : "—"}</td><td className="n">{money(c.costPerLeadCents)}</td><td className="n hide-s">{money(c.costPerQualifiedCents)}</td><td className="n">{pct(c.roi)}</td></>}
               </tr>))}</tbody></table></div>
         </section>
+        <UnattributedNote count={unattributed} estimate={estimateOrganic(unattributed, visits)} ym={mo.ym} base={base} />
       </>)}
+      <SearchProof rows={search} ym={mo.ym} />
       {sessions > 0 && (
         <section className="panel"><div className="ph"><h2>Website visits</h2><span>from Google Analytics · {sessions.toLocaleString("en-US")} visits, {s.leads ? `1 lead per ${Math.round(sessions / s.leads).toLocaleString("en-US")} visits` : "no leads yet"}</span></div>
           <div className="tbl"><table><thead><tr><th>How they arrived (Google&apos;s grouping)</th><th className="n">Visits</th><th className="n hide-s">Engaged</th><th className="n">Key events</th></tr></thead>

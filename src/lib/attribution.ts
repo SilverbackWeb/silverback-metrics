@@ -31,7 +31,9 @@ export type Channel =
   | "organic_search"
   | "organic_social"
   | "referral"
-  | "direct";
+  | "direct"
+  // Display only: an imported lead whose old tracker recorded no source. classify() never returns it. See reports.displayChannel.
+  | "unattributed";
 
 export const CHANNEL_LABELS: Record<Channel, string> = {
   google_ads: "Google Ads",
@@ -45,6 +47,7 @@ export const CHANNEL_LABELS: Record<Channel, string> = {
   organic_social: "Organic Social",
   referral: "Referral",
   direct: "Direct",
+  unattributed: "Unattributed (old tracker)",
 };
 
 const SEARCH_HOSTS = /(^|\.)(google\.[a-z.]+|bing\.com|yahoo\.com|duckduckgo\.com|ecosia\.org|search\.brave\.com|yandex\.[a-z]+|baidu\.com)$/;
