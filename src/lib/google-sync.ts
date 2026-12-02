@@ -45,6 +45,12 @@ export function lsaLeads(client: { id: string; timezone: string; defaultCallValu
   });
 }
 
+/** Account settings the Verify screen checks: auto-tagging and the account-level final URL suffix. */
+export function adsAccountSettings(rows: Row[]) {
+  const c = rows[0]?.customer ?? {};
+  return { autoTagging: typeof c.autoTaggingEnabled === "boolean" ? c.autoTaggingEnabled : false, finalUrlSuffix: (c.finalUrlSuffix as string | undefined) || null };
+}
+
 async function syncAds(client: typeof schema.clients.$inferSelect, customerId: string) {
   const res = await gaql(customerId, `SELECT segments.date, campaign.id, campaign.name, campaign.advertising_channel_type,
     metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions
@@ -94,7 +100,11 @@ export async function syncClient(clientId: string) {
   for (const i of ints) {
     if (!i.externalId) continue;
     try {
-      if (i.kind === "google_ads") await syncAds(client, i.externalId);
+      if (i.kind === "google_ads") {
+        await syncAds(client, i.externalId);
+        const settings = adsAccountSettings(await gaql(i.externalId, "SELECT customer.auto_tagging_enabled, customer.final_url_suffix FROM customer"));
+        await db.update(schema.integrations).set({ config: { ...i.config, ...settings } }).where(eq(schema.integrations.id, i.id));
+      }
       else await syncGsc(client.id, i.externalId);
       await db.update(schema.integrations).set({ lastSyncAt: new Date(), lastSyncError: null }).where(eq(schema.integrations.id, i.id));
     } catch (e) {

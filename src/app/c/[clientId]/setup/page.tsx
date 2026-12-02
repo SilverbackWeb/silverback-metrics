@@ -1,7 +1,7 @@
 /** Team-only: install codes, automatic health checks, and logins for this client. */
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireClient, type Role } from "@/lib/access";
 import { hashPassword, tempPassword } from "@/lib/password";
@@ -11,6 +11,7 @@ import { syncClient } from "@/lib/google-sync";
 import { cleanDomain } from "@/lib/util";
 import { parseEmailList } from "@/lib/alerts";
 import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
+import { ago, verifyChecks } from "@/lib/verify";
 import { CHANNEL_ORDER, costsForMonth, currentMonth, money, monthLabel } from "@/lib/reports";
 
 const FLASH = "sbm_flash";
@@ -128,11 +129,6 @@ async function syncGoogleNow(clientId: string) {
   redirect(`/c/${clientId}/setup?g=synced#google`);
 }
 
-function ago(d: Date | null) {
-  if (!d) return null;
-  const m = Math.round((Date.now() - d.getTime()) / 60000);
-  return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
-}
 
 export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string; c?: string }> }) {
   const { clientId } = await params;
@@ -165,7 +161,25 @@ export default async function Setup({ params, searchParams }: { params: Promise<
   }
   const domain = sites[0]?.domain ? cleanDomain(sites[0].domain) : client.website ? cleanDomain(client.website) : "";
   const gscGuess = gscInt?.externalId ?? gscSites.find((u) => cleanDomain(u.replace(/^sc-domain:/, "")) === domain) ?? "";
-  const day = 864e5;
+  const siteIds = sites.map((x) => x.id);
+  const [[testLead], [spendDay], [gscDay], [gbpVisit]] = await Promise.all([
+    db.select({ at: schema.leads.createdAt }).from(schema.leads)
+      .where(and(eq(schema.leads.clientId, client.id), sql`lower(${schema.leads.utmSource}) = 'test'`)).orderBy(desc(schema.leads.createdAt)).limit(1),
+    db.select({ day: sql<string | null>`max(${schema.adsDaily.day})::text` }).from(schema.adsDaily).where(and(eq(schema.adsDaily.clientId, client.id), sql`${schema.adsDaily.costMicros} > 0`)),
+    db.select({ day: sql<string | null>`max(${schema.gscDaily.day})::text` }).from(schema.gscDaily).where(eq(schema.gscDaily.clientId, client.id)),
+    siteIds.length
+      ? db.select({ at: sql<Date | null>`max(${schema.touches.ts})` }).from(schema.touches).where(and(inArray(schema.touches.siteId, siteIds), eq(schema.touches.channel, "gbp")))
+      : Promise.resolve([{ at: null }]),
+  ]);
+  const adsCfg = (adsInt?.config ?? {}) as { autoTagging?: boolean; finalUrlSuffix?: string | null };
+  const clientFacts = {
+    now: new Date(),
+    lastLeadAt: last?.createdAt ?? null, leadsWithSource: withAttr.n, lastTestLeadAt: testLead?.at ?? null, lastCallAt: lastCall?.createdAt ?? null,
+    ads: adsInt ? { connected: !!adsInt.externalId, lastSyncAt: adsInt.lastSyncAt, error: adsInt.lastSyncError, lastSpendDay: spendDay?.day ?? null,
+      autoTagging: typeof adsCfg.autoTagging === "boolean" ? adsCfg.autoTagging : null, finalUrlSuffix: adsCfg.finalUrlSuffix ?? null } : null,
+    gsc: gscInt ? { connected: !!gscInt.externalId, lastSyncAt: gscInt.lastSyncAt, error: gscInt.lastSyncError, lastDay: gscDay?.day ?? null } : null,
+    lastGbpVisitAt: gbpVisit?.at ? new Date(gbpVisit.at) : null,
+  };
   const costs = await db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, client.id))
     .orderBy(schema.channelCosts.channel, desc(schema.channelCosts.fromMonth));
   const thisMonth = currentMonth(client.timezone);
@@ -175,24 +189,15 @@ export default async function Setup({ params, searchParams }: { params: Promise<
     <ClientShell client={client} active="setup" isAgency>
       <div><h1 className="vt">Setup &amp; verify</h1><p className="vsub">Only the Silverback team sees this tab. Follow docs/ONBOARDING.md, then check that every line here is green.</p></div>
       {sites.map((s) => {
-        const checks: [keyof typeof col, string, string][] = [
-          [s.lastSeenAt && Date.now() - s.lastSeenAt.getTime() < day ? "good" : s.lastSeenAt ? "warn" : "bad", "Tracking code is on the site",
-            s.lastSeenAt ? `Last heard from ${ago(s.lastSeenAt)}` : "Not seen yet. Paste the snippet in the site header and load a page."],
-          [s.lastFieldSeenAt && Date.now() - s.lastFieldSeenAt.getTime() < 7 * day ? "good" : "bad", "Hidden sb_data field found on a form",
-            s.lastFieldSeenAt ? `Last found ${ago(s.lastFieldSeenAt)}` : "Not found yet. Add a Hidden field with ID sb_data to each Elementor form."],
-          [last ? (withAttr.n > 0 ? "good" : "warn") : "bad", "Leads arriving with their source",
-            last ? `${withAttr.n} lead${withAttr.n === 1 ? "" : "s"} with tracking data · last lead ${ago(last.createdAt)}` : "No leads yet. Submit a test lead with ?utm_source=test on the URL."],
-          [lastCall ? "good" : "warn", "CallRail calls arriving",
-            lastCall ? `Last call ${ago(lastCall.createdAt)}` : "No calls yet. Skip this if the client doesn't use CallRail."],
-        ];
+        const checks = verifyChecks({ ...clientFacts, site: s, gbpLinkExample: `https://${cleanDomain(s.domain)}/?utm_source=google&utm_medium=organic&utm_campaign=gbp` });
         const hook = `${base}/api/ingest/elementor/${s.siteKey}?token=${s.ingestToken}`;
         const callHook = `${base}/api/ingest/callrail/${s.siteKey}?token=${s.ingestToken}`;
         const formHook = `${base}/api/ingest/form/${s.siteKey}?token=${s.ingestToken}`;
         return (
           <div className="cols" key={s.id}>
-            <section className="panel"><div className="ph"><h2>Health checks · {s.domain}</h2><span>{checks.filter((c) => c[0] === "good").length} of {checks.length} passing</span></div>
-              <div>{checks.map(([st, t, d]) => <div className="check" key={t}><i className="sd" style={{ background: col[st] }} /><div><b>{t}</b><span>{d}</span></div></div>)}</div>
-              <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Google Ads and Search Console are connected in the panel below.</p>
+            <section className="panel"><div className="ph"><h2>Verify · {s.domain}</h2><span>{checks.filter((c) => c.status === "good").length} of {checks.length} passing</span></div>
+              <div>{checks.map((c) => <div className="check" key={c.title}><i className="sd" style={{ background: col[c.status] }} /><div><b>{c.title}</b><span>{c.detail}</span></div></div>)}</div>
+              <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Green is working, yellow needs a look or doesn&apos;t apply, red is broken. Google Ads and Search Console are connected in the panel below.</p>
             </section>
             <section className="panel"><div className="ph"><h2>Install</h2></div>
               <p style={{ margin: 0, fontSize: 13.5 }}>1. Paste in the site header (Elementor → Custom Code):</p>
