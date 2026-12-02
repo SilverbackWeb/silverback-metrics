@@ -92,7 +92,18 @@ describe("cost and return", () => {
     expect(cv).toContain("$500");
     expect(cv).not.toContain("$800");
     expect(cv).not.toContain("+4,567%");
+    // The monthly report shows the team's summary and ad spend only, never the monthly costs.
+    await holder.db!.insert(schema.reportNotes).values({ clientId: gateway, month: day.slice(0, 7), summary: "Calls doubled from GBP.\n\nNext: new service pages." });
+    const rp = (await render((await import("@/app/c/[clientId]/report/page")).default(p))).replace(/<!-- -->/g, "");
+    expect(rp).toContain("Calls doubled from GBP.");
+    expect(rp).toContain("Monthly lead report");
+    expect(rp).toContain("Roofing");
+    expect(rp).not.toContain("Save summary");
+    expect(rp).not.toContain("+4,567%");
     await as(agencyId, "Mike", true);
+    const rt = (await render((await import("@/app/c/[clientId]/report/page")).default(p))).replace(/<!-- -->/g, "");
+    expect(rt).toContain("Save summary");
+    expect(rt).not.toContain("$800"); // team view of the report is still ad spend only
     const st = await render((await import("@/app/c/[clientId]/setup/page")).default(p));
     expect(st).toContain("Monthly costs");
     expect(st).toContain("GBP management");

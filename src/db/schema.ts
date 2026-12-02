@@ -218,6 +218,15 @@ export const channelCosts = pgTable("channel_costs", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [primaryKey({ columns: [t.clientId, t.channel, t.fromMonth] })]);
 
+/** The team's written summary for a client's monthly report (month is "YYYY-MM"). */
+export const reportNotes = pgTable("report_notes", {
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  month: text("month").notNull(),
+  summary: text("summary").default("").notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.clientId, t.month] })]);
+
 /** Silverback's one Google sign-in (agency account): covers Google Ads, Local Services, Search Console. */
 export const googleAuth = pgTable("google_auth", {
   id: text("id").primaryKey(), // always "agency"
