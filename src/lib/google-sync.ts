@@ -4,6 +4,8 @@ import { db, schema } from "@/db";
 import { connection, ga4Report, gaql, gsc } from "./google";
 
 const DAY = 864e5;
+/** First sync of a GA4 or Search Console integration pulls this much history (Search Console keeps 16 months). */
+export const HISTORY_DAYS = 480;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** "2026-11-17 10:20:00" in the client's time zone -> Date (UTC). */
@@ -73,10 +75,10 @@ async function syncAds(client: typeof schema.clients.$inferSelect, customerId: s
   }
 }
 
-async function syncGsc(clientId: string, site: string) {
+async function syncGsc(clientId: string, site: string, history = false) {
   const enc = encodeURIComponent(site);
-  const end = new Date(Date.now() - 2 * DAY), start = new Date(Date.now() - 95 * DAY);
-  const daily = await gsc(`sites/${enc}/searchAnalytics/query`, { startDate: iso(start), endDate: iso(end), dimensions: ["date"], rowLimit: 200 });
+  const end = new Date(Date.now() - 2 * DAY), start = new Date(Date.now() - (history ? HISTORY_DAYS : 95) * DAY);
+  const daily = await gsc(`sites/${enc}/searchAnalytics/query`, { startDate: iso(start), endDate: iso(end), dimensions: ["date"], rowLimit: 1000 });
   const rows = ((daily.rows ?? []) as Row[]).map((r) => ({ clientId, day: r.keys[0] as string, clicks: Math.round(r.clicks), impressions: Math.round(r.impressions), avgPosition: r.position ?? null }));
   if (rows.length) await db.insert(schema.gscDaily).values(rows).onConflictDoUpdate({
     target: [schema.gscDaily.clientId, schema.gscDaily.day],
@@ -103,12 +105,12 @@ export function ga4Rows(clientId: string, report: Row) {
   }).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.day));
 }
 
-async function syncGa4(clientId: string, propertyId: string) {
+async function syncGa4(clientId: string, propertyId: string, history = false) {
   const report = await ga4Report(propertyId, {
-    dateRanges: [{ startDate: "35daysAgo", endDate: "yesterday" }],
+    dateRanges: [{ startDate: history ? `${HISTORY_DAYS}daysAgo` : "35daysAgo", endDate: "yesterday" }],
     dimensions: [{ name: "date" }, { name: "sessionDefaultChannelGroup" }],
     metrics: [{ name: "sessions" }, { name: "totalUsers" }, { name: "engagedSessions" }, { name: "keyEvents" }],
-    limit: 5000,
+    limit: 25000,
   });
   const rows = ga4Rows(clientId, report);
   if (rows.length) await db.insert(schema.ga4Daily).values(rows).onConflictDoUpdate({
@@ -131,8 +133,13 @@ export async function syncClient(clientId: string) {
         const settings = adsAccountSettings(await gaql(i.externalId, "SELECT customer.auto_tagging_enabled, customer.final_url_suffix FROM customer"));
         await db.update(schema.integrations).set({ config: { ...i.config, ...settings } }).where(eq(schema.integrations.id, i.id));
       }
-      else if (i.kind === "ga4") await syncGa4(client.id, i.externalId);
-      else await syncGsc(client.id, i.externalId);
+      else {
+        // The first sync pulls about 16 months of history, so past months' reports have search and visit data too.
+        const history = !i.config?.historyLoaded;
+        if (i.kind === "ga4") await syncGa4(client.id, i.externalId, history);
+        else await syncGsc(client.id, i.externalId, history);
+        if (history) await db.update(schema.integrations).set({ config: { ...i.config, historyLoaded: true } }).where(eq(schema.integrations.id, i.id));
+      }
       await db.update(schema.integrations).set({ lastSyncAt: new Date(), lastSyncError: null }).where(eq(schema.integrations.id, i.id));
     } catch (e) {
       await db.update(schema.integrations).set({ lastSyncAt: new Date(), lastSyncError: (e as Error).message.slice(0, 300) }).where(eq(schema.integrations.id, i.id));

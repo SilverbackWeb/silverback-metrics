@@ -293,7 +293,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
         </table></div>
         <form action={saveCost.bind(null, client.id)} className="filters">
           <select name="channel" aria-label="Channel" defaultValue="organic_search">
-            {CHANNEL_ORDER.map((ch) => <option key={ch} value={ch}>{CHANNEL_LABELS[ch]}</option>)}
+            {CHANNEL_ORDER.filter((ch) => ch !== "unattributed").map((ch) => <option key={ch} value={ch}>{CHANNEL_LABELS[ch]}</option>)}
           </select>
           <input name="amount" inputMode="decimal" placeholder="$ per month" aria-label="Dollars per month" required style={{ width: 130 }} />
           <input name="fromMonth" type="month" defaultValue={thisMonth} aria-label="Starting month" required />

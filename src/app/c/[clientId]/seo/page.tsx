@@ -4,20 +4,11 @@ import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
 import { hasDataForSeo } from "@/lib/dataforseo";
 import { rankedSummary, trackedTable } from "@/lib/seo";
-import { leadsInMonth, resolveMonth } from "@/lib/queries";
-import { currentMonth, monthLabel, monthRange, summarize } from "@/lib/reports";
+import { leadsInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { TRACKING_UPGRADE_LABEL, currentMonth, estimateOrganic, monthLabel, monthRange, summarize } from "@/lib/reports";
+import { SearchProof } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
 import { KeywordControls, LocationsForm, TrackedTable, fmtN, path } from "@/components/Rankings";
-
-async function gscByMonth(clientId: string) {
-  const since = new Date(); since.setUTCMonth(since.getUTCMonth() - 6); since.setUTCDate(1);
-  return db.select({
-    month: sql<string>`to_char(${schema.gscDaily.day}, 'YYYY-MM')`,
-    clicks: sql<number>`sum(${schema.gscDaily.clicks})::int`,
-    impressions: sql<number>`sum(${schema.gscDaily.impressions})::int`,
-  }).from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, clientId), gte(schema.gscDaily.day, since.toISOString().slice(0, 10))))
-    .groupBy(sql`1`).orderBy(sql`1`);
-}
 
 function ClicksChart({ rows }: { rows: { month: string; clicks: number }[] }) {
   const W = 520, H = 150, pl = 40, pb = 22;
@@ -42,15 +33,16 @@ export default async function Seo({ params, searchParams }: { params: Promise<{ 
   const mo = resolveMonth(m, client.timezone);
   const past = mo.ym !== currentMonth(client.timezone);
   const asOf = past ? monthRange(mo.ym, client.timezone).end.toISOString().slice(0, 10) : undefined; // rankings as of the month's end
-  const [tracked, ranked, gscAll, leads, prevLeads, top] = await Promise.all([trackedTable(client.id, asOf), rankedSummary(client.id, asOf), gscByMonth(client.id),
-    leadsInMonth(client.id, mo.ym, client.timezone), leadsInMonth(client.id, mo.prev, client.timezone), db.select().from(schema.gscTop).where(eq(schema.gscTop.clientId, client.id))]);
+  const [tracked, ranked, gscAll, leads, prevLeads, top, visits] = await Promise.all([trackedTable(client.id, asOf), rankedSummary(client.id, asOf), searchByMonth(client.id),
+    leadsInMonth(client.id, mo.ym, client.timezone), leadsInMonth(client.id, mo.prev, client.timezone), db.select().from(schema.gscTop).where(eq(schema.gscTop.clientId, client.id)), visitsInMonth(client.id, mo.ym, client.timezone)]);
   const topQ = top.filter((t) => t.kind === "query").sort((a, b) => b.clicks - a.clicks).slice(0, 15);
   const topP = top.filter((t) => t.kind === "page").sort((a, b) => b.clicks - a.clicks).slice(0, 10);
   const when = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const organic = summarize(leads.filter((l) => l.channel === "organic_search")).leads;
   const prevOrganic = summarize(prevLeads.filter((l) => l.channel === "organic_search")).leads;
+  const estimate = estimateOrganic(summarize(leads.filter((l) => l.channel === "unattributed")).leads, visits);
   const ready = client.rankLocations.length > 0;
-  const gsc = gscAll.filter((g) => g.month <= mo.ym); // the chart ends at the month being viewed
+  const gsc = gscAll.filter((g) => g.month <= mo.ym).slice(-7); // the chart ends at the month being viewed
   const last = gsc[gsc.length - 1], prev = gsc[gsc.length - 2];
   const change = last && prev && prev.clicks ? Math.round(((last.clicks - prev.clicks) / prev.clicks) * 100) : null;
 
@@ -65,9 +57,19 @@ export default async function Seo({ params, searchParams }: { params: Promise<{ 
         </section>
         <section className="panel"><div className="ph"><h2>Organic leads</h2><span>found you on Google, not an ad</span></div>
           <div className="kpi" style={{ border: 0, padding: 0 }}><span className="v">{organic}</span><span className="d">calls and forms from Google search in {monthLabel(mo.ym).split(" ")[0]}{past ? "" : " so far"} · {prevOrganic} in {monthLabel(mo.prev).split(" ")[0]}</span></div>
+          {estimate && (
+            <div className="estimate">
+              <span className="l">Plus, estimated <em>estimate</em></span>
+              <span className="v">about {estimate.leads} more</span>
+              <span className="d">{estimate.of} lead{estimate.of === 1 ? "" : "s"} this month came in before tracking was upgraded in {TRACKING_UPGRADE_LABEL}, with no source recorded.
+                Google search brought {estimate.sharePct}% of website visits that month (Google Analytics), so about {estimate.leads} of them likely came from search. Not included in the count above.</span>
+            </div>
+          )}
           <p className="foot" style={{ margin: 0, textAlign: "left" }}><a href={`/c/${client.id}/leads?m=${mo.ym}&ch=organic_search`}>See organic leads →</a></p>
         </section>
       </div>
+
+      <SearchProof rows={gscAll} ym={mo.ym} months={12} />
 
       {top.length > 0 && (
         <div className="cols even">

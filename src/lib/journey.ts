@@ -7,6 +7,7 @@ export type Step = { channel: string; title: string; detail: string; at: Date | 
 const label: Record<string, string> = {
   google_ads: "Google Ads", gbp: "Google Business Profile", organic_search: "Google or Bing search", paid_social: "Paid social ad",
   microsoft_ads: "Microsoft Ads", email: "Email", other_campaign: "Tagged link", organic_social: "Social media", referral: "Another website", direct: "Typed the address",
+  unattributed: "Source not recorded (old tracker)",
 };
 
 export function describeTouch(t: Touch) {
@@ -22,15 +23,17 @@ export function describeTouch(t: Touch) {
 
 export function journeySteps(ft: Touch | null, lt: Touch | null, lead: { type: string; createdAt: Date; callDurationSec: number | null; formName: string | null; channel?: string | null; raw?: unknown }): Step[] {
   const steps: Step[] = [];
+  // The old tracker often lost the source, so its "no source" visits mean "not recorded", not "typed the address".
+  const cls = (t: Touch) => { const c = classify(t); return c === "direct" && lead.channel === "unattributed" ? "unattributed" : c; };
   const same = ft && lt && ft.ts === lt.ts && ft.landing === lt.landing;
   if (ft && !same) {
-    const ch = classify(ft);
+    const ch = cls(ft);
     steps.push({ channel: ch, title: `First visit · ${label[ch]}`, detail: describeTouch(ft), at: ft.ts ? new Date(ft.ts) : null });
   }
   const last = lt ?? ft;
   if (last) {
     // The lead's stored channel wins: for calls it may come from CallRail's own source label.
-    const ch = lead.channel && label[lead.channel] ? lead.channel : classify(last);
+    const ch = lead.channel && label[lead.channel] ? lead.channel : cls(last);
     steps.push({ channel: ch, title: `${ft && !same ? "Came back" : "Arrived"} · ${label[ch]}`, detail: describeTouch(last), at: last.ts ? new Date(last.ts) : null });
   }
   if (!last && lead.type === "call" && lead.channel && label[lead.channel]) {

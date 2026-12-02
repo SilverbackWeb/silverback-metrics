@@ -7,8 +7,9 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
-import { channelCostsInMonth, leadsInMonth, resolveMonth, visitsInMonth } from "@/lib/queries";
-import { channelRoi, money, monthLabel, monthRange, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
+import { channelCostsInMonth, leadsInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { TRACKING_UPGRADE_LABEL, channelRoi, estimateOrganic, money, monthLabel, monthRange, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
+import { SearchProof, UnattributedNote } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
 import { ChannelTag, Delta } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
@@ -31,15 +32,13 @@ export default async function Report({ params, searchParams }: { params: Promise
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
   const mo = resolveMonth(sp.m, tz);
-  const { start, end } = monthRange(mo.ym, tz), prevRange = monthRange(mo.prev, tz);
+  const { start, end } = monthRange(mo.ym, tz);
   const day = (d: Date) => d.toISOString().slice(0, 10);
-  const gscSum = (a: Date, b: Date) => db.select({ clicks: sql<number>`coalesce(sum(${schema.gscDaily.clicks}),0)::int`, impressions: sql<number>`coalesce(sum(${schema.gscDaily.impressions}),0)::int` })
-    .from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, client.id), gte(schema.gscDaily.day, day(a)), lt(schema.gscDaily.day, day(b))));
-  const [leads, prevLeads, costs, prevCosts, visits, [gsc], [prevGsc], [note], camps] = await Promise.all([
+  const [leads, prevLeads, costs, prevCosts, visits, search, [note], camps] = await Promise.all([
     leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
     channelCostsInMonth(client.id, mo.ym, tz), channelCostsInMonth(client.id, mo.prev, tz), // ad spend only, by design
     visitsInMonth(client.id, mo.ym, tz),
-    gscSum(start, end), gscSum(prevRange.start, prevRange.end),
+    searchByMonth(client.id),
     db.select().from(schema.reportNotes).where(and(eq(schema.reportNotes.clientId, client.id), eq(schema.reportNotes.month, mo.ym))).limit(1),
     db.select({ campaignId: schema.adsDaily.campaignId, name: sql<string>`max(${schema.adsDaily.campaignName})`, cost: sql<number>`sum(${schema.adsDaily.costMicros})::float8`, type: sql<string>`max(${schema.adsDaily.channelType})` })
       .from(schema.adsDaily).where(and(eq(schema.adsDaily.clientId, client.id), gte(schema.adsDaily.day, day(start)), lt(schema.adsDaily.day, day(end))))
@@ -57,6 +56,7 @@ export default async function Report({ params, searchParams }: { params: Promise
     return { name: c.name || c.campaignId, costCents: Math.round(c.cost / 1e4), leads: n };
   }).sort((a, b) => b.costCents - a.costCents);
   const base = `/c/${client.id}/report`;
+  const unattributed = roi.rows.find((r) => r.channel === "unattributed")?.leads ?? 0;
 
   return (
     <ClientShell client={client} active="report" isAgency={user.isAgency} month={{ label: monthLabel(mo.ym), prev: mo.prev, next: mo.next, base }}>
@@ -100,6 +100,8 @@ export default async function Report({ params, searchParams }: { params: Promise
                 {hasCost && <><td className="n">{c.costCents ? money(c.costCents) : "—"}</td><td className="n">{money(c.costPerLeadCents)}</td><td className="n">{pct(c.roi)}</td></>}</tr>)}
             </tbody></table></div>
         </section>
+        <UnattributedNote count={unattributed} estimate={estimateOrganic(unattributed, visits)} ym={mo.ym} />
+        <SearchProof rows={search} ym={mo.ym} />
 
         <div className="cols even">
           {campaigns.length > 0 && (
@@ -112,18 +114,16 @@ export default async function Report({ params, searchParams }: { params: Promise
             <div className="tbl"><table><thead><tr><th>Page</th><th className="n">Leads</th></tr></thead>
               <tbody>{pages.length ? pages.map(([pg, n]) => <tr key={pg}><td>{pg}</td><td className="n">{n}</td></tr>) : <tr><td colSpan={2} className="empty">No landing pages recorded.</td></tr>}</tbody></table></div>
           </section>
-          {(sessions > 0 || gsc.clicks > 0) && (
-            <section className="panel"><div className="ph"><h2>Website and search</h2></div>
+          {sessions > 0 && (
+            <section className="panel"><div className="ph"><h2>Website visits</h2></div>
               <div className="tbl"><table><tbody>
                 {sessions > 0 && <tr><td>Website visits (Google Analytics)</td><td className="n">{sessions.toLocaleString("en-US")}</td></tr>}
                 {sessions > 0 && s.leads > 0 && <tr><td>Visits per lead</td><td className="n">{Math.round(sessions / s.leads).toLocaleString("en-US")}</td></tr>}
-                {gsc.clicks > 0 && <tr><td>Clicks from Google search</td><td className="n">{gsc.clicks.toLocaleString("en-US")} <small className="vsub"><Delta pct={pctChange(gsc.clicks, prevGsc.clicks)} vs={prevName} /></small></td></tr>}
-                {gsc.impressions > 0 && <tr><td>Times shown in Google search</td><td className="n">{gsc.impressions.toLocaleString("en-US")}</td></tr>}
               </tbody></table></div>
             </section>
           )}
         </div>
-        <p className="foot">Leads are real calls and form fills received in {monthLabel(mo.ym)}, with spam removed. Cost figures are Google Ads and Local Services spend. Return is (won revenue − ad spend) ÷ ad spend.</p>
+        <p className="foot">Leads are real calls and form fills received in {monthLabel(mo.ym)}, with spam removed. Cost figures are Google Ads and Local Services spend. Return is (won revenue − ad spend) ÷ ad spend.{unattributed > 0 && ` "Unattributed (old tracker)" leads came in before tracking was upgraded in ${TRACKING_UPGRADE_LABEL}; the old tracker didn't record their source.`}</p>
       </article>
     </ClientShell>
   );

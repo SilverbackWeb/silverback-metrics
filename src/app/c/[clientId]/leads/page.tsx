@@ -2,7 +2,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import Link from "next/link";
 import { requireClient } from "@/lib/access";
 import { leadsInMonth, resolveMonth } from "@/lib/queries";
-import { CHANNEL_ORDER, money, monthLabel } from "@/lib/reports";
+import { CHANNEL_ORDER, TRACKING_UPGRADE_LABEL, money, monthLabel } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
 import { ChannelTag, chLabel } from "@/components/ui";
 
@@ -62,6 +62,7 @@ export default async function Leads({ params, searchParams }: {
           </tbody>
         </table></div>
       </section>
+      {rows.some((l) => l.channel === "unattributed") && <p className="foot">&quot;Unattributed (old tracker)&quot; leads came in before tracking was upgraded in {TRACKING_UPGRADE_LABEL}. The old tracker didn&apos;t record how they found the website.</p>}
     </ClientShell>
   );
 }
