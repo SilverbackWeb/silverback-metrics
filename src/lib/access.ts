@@ -16,7 +16,10 @@ export async function currentUser(): Promise<User | null> {
   const s = await readSession((await cookies()).get(COOKIE)?.value);
   if (!s) return null;
   const [u] = await db.select().from(schema.users).where(eq(schema.users.id, s.userId)).limit(1);
-  return u ?? null;
+  if (!u) return null;
+  // Signed in before their last password reset (e.g. on another device): sign them out.
+  if (u.passwordChangedAt && (s.issuedAt ?? 0) < Math.floor(u.passwordChangedAt.getTime() / 1000)) return null;
+  return u;
 }
 
 export async function requireUser(): Promise<User> {
