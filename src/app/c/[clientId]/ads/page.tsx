@@ -14,7 +14,7 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
   const mo = resolveMonth((await searchParams).m, tz);
   const { start, end } = monthRange(mo.ym, tz);
   const day = (d: Date) => d.toISOString().slice(0, 10);
-  const [leads, allSpend] = await Promise.all([
+  const [leads, allSpend, [adsInt]] = await Promise.all([
     leadsInMonth(client.id, mo.ym, tz),
     db.select({
       campaignId: schema.adsDaily.campaignId, name: sql<string>`max(${schema.adsDaily.campaignName})`,
@@ -23,6 +23,8 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
     }).from(schema.adsDaily)
       .where(and(eq(schema.adsDaily.clientId, client.id), gte(schema.adsDaily.day, day(start)), lt(schema.adsDaily.day, day(end))))
       .groupBy(schema.adsDaily.campaignId),
+    db.select({ id: schema.integrations.id }).from(schema.integrations)
+      .where(and(eq(schema.integrations.clientId, client.id), eq(schema.integrations.kind, "google_ads"), sql`${schema.integrations.externalId} is not null`)).limit(1),
   ]);
   const spend = allSpend.filter((r) => r.type !== "LOCAL_SERVICES");
   const lsaSpend = allSpend.filter((r) => r.type === "LOCAL_SERVICES").reduce((a, r) => a + r.cost / 1e6, 0);
@@ -32,7 +34,10 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
   const adLeads = leads.filter((l) => l.channel === "google_ads");
   const s = summarize(adLeads);
   const totalCost = spend.reduce((a, r) => a + r.cost / 1e6, 0);
-  const connected = allSpend.length > 0;
+  // Connected = an Ads account is linked (or spend exists). Google's numbers land the day after, so a
+  // linked account can have no spend rows yet early in a month: that is "no spend yet", not "not connected".
+  const connected = !!adsInt || allSpend.length > 0;
+  const noSpendYet = connected && allSpend.length === 0;
 
   // Leads per campaign: by the campaign Google Ads resolved for the click, else the utm_campaign on the link.
   const byCamp = new Map<string, typeof adLeads>();
@@ -45,7 +50,9 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
       const ls = [...(byCamp.get(r.campaignId) ?? []), ...(byCamp.get(r.name) ?? [])];
       const sm = summarize(ls);
       return { name: r.name || r.campaignId, cost: r.cost / 1e6, clicks: r.clicks, conv: r.conv, leads: sm.leads, qualified: sm.qualified };
-    })
+    }).concat([...byCamp.entries()]
+      .filter(([k]) => !spend.some((r) => r.campaignId === k || r.name === k))
+      .map(([name, ls]) => { const sm = summarize(ls); return { name, cost: 0, clicks: 0, conv: 0, leads: sm.leads, qualified: sm.qualified }; }))
     : [...byCamp.entries()].map(([name, ls]) => { const sm = summarize(ls); return { name, cost: null, clicks: null, conv: null, leads: sm.leads, qualified: sm.qualified }; });
   const keywords = new Map<string, number>();
   for (const l of adLeads) { const k = l.adsKeyword ?? l.utmTerm; if (k) keywords.set(k, (keywords.get(k) ?? 0) + 1); }
@@ -55,11 +62,12 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
     <ClientShell client={client} active="ads" isAgency={user.isAgency} month={{ label: monthLabel(mo.ym), prev: mo.prev, next: mo.next, base }}>
       <div><h1 className="vt">Google Ads</h1><p className="vsub">Spend from Google Ads, matched to the real calls and forms it produced.</p></div>
       <div className="kpis">
-        <div className="kpi"><span className="l">Ad spend</span><span className="v">{connected ? money(totalCost * 100) : "—"}</span><span className="d">{connected ? `${spend.reduce((a, r) => a + r.clicks, 0).toLocaleString()} clicks` : "connect Google Ads to see spend"}</span></div>
+        <div className="kpi"><span className="l">Ad spend</span><span className="v">{connected ? money(totalCost * 100) : "—"}</span><span className="d">{noSpendYet ? "Google sends spend the next day" : connected ? `${spend.reduce((a, r) => a + r.clicks, 0).toLocaleString()} clicks` : "connect Google Ads to see spend"}</span></div>
         <div className="kpi"><span className="l">Leads from Ads</span><span className="v">{s.leads}</span><span className="d">{s.calls} calls · {s.forms} forms</span></div>
-        <div className="kpi"><span className="l">Cost per lead</span><span className="v">{connected && s.leads ? money((totalCost / s.leads) * 100) : "—"}</span><span className="d">spend ÷ real leads</span></div>
+        <div className="kpi"><span className="l">Cost per lead</span><span className="v">{connected && !noSpendYet && s.leads ? money((totalCost / s.leads) * 100) : "—"}</span><span className="d">spend ÷ real leads</span></div>
         <div className="kpi"><span className="l">Won revenue</span><span className="v">{money(s.wonCents)}</span><span className="d">{s.won} job{s.won === 1 ? "" : "s"} from Ads</span></div>
       </div>
+      {noSpendYet && <p className="notice">No Google Ads spend synced for {monthLabel(mo.ym)} yet. Google reports each day&apos;s spend the next day, and it syncs overnight.</p>}
       {!connected && <p className="notice">Google Ads isn&apos;t connected for this client yet. Leads from ads already show here (we see the Google click ID on every ad visit); spend, clicks and cost per lead appear once the account is connected.</p>}
       <section className="panel"><div className="ph"><h2>Campaigns</h2><span>{connected ? "\"Google says\" is what Ads reports; Leads are the ones we actually received" : "leads by campaign"}</span></div>
         <div className="tbl"><table>
@@ -69,7 +77,7 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
             {rows.map((r) => <tr key={r.name}><td>{r.name}</td>
               {connected && <><td className="n">{money((r.cost ?? 0) * 100)}</td><td className="n hide-s">{r.clicks}</td><td className="n hide-s">{Math.round(r.conv ?? 0)}</td></>}
               <td className="n"><b>{r.leads}</b></td><td className="n">{r.qualified}</td>
-              {connected && <td className="n">{r.leads ? money(((r.cost ?? 0) / r.leads) * 100) : "—"}</td>}</tr>)}
+              {connected && <td className="n">{r.leads && r.cost ? money(((r.cost ?? 0) / r.leads) * 100) : "—"}</td>}</tr>)}
           </tbody>
         </table></div>
       </section>
