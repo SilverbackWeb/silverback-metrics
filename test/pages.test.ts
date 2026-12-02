@@ -77,11 +77,22 @@ describe("cost and return", () => {
     const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
     await holder.db!.insert(schema.adsDaily).values({ clientId: gateway, day, campaignId: "1", campaignName: "Roofing", clicks: 40, costMicros: 500_000_000 });
     await holder.db!.insert(schema.channelCosts).values({ clientId: gateway, channel: "gbp", fromMonth: "2020-01", monthlyCents: 30000, note: "GBP management" });
+    await holder.db!.insert(schema.ga4Daily).values({ clientId: gateway, day, channelGroup: "Organic Search", sessions: 300, users: 250, engagedSessions: 200, keyEvents: 4 });
     const p = { params: Promise.resolve({ clientId: gateway }), searchParams: Promise.resolve({}) };
     const ov = await render((await import("@/app/c/[clientId]/page")).default(p));
     expect(ov).toContain("Cost per lead");
     expect(ov).toContain("$800"); // $500 Ads + $300 GBP
     expect(ov).toContain("+4,567%"); // GBP: ($14,000 - $300) / $300
+    expect(ov).toContain("Website visits");
+    expect(ov.replace(/<!-- -->/g, "")).toContain("1 lead per 150 visits");
+    // A client login never sees the monthly costs, only Google ad spend.
+    await as(ownerId, "Dana Keller", false);
+    const cv = (await render((await import("@/app/c/[clientId]/page")).default(p))).replace(/<!-- -->/g, "");
+    expect(cv).toContain("Ad spend");
+    expect(cv).toContain("$500");
+    expect(cv).not.toContain("$800");
+    expect(cv).not.toContain("+4,567%");
+    await as(agencyId, "Mike", true);
     const st = await render((await import("@/app/c/[clientId]/setup/page")).default(p));
     expect(st).toContain("Monthly costs");
     expect(st).toContain("GBP management");

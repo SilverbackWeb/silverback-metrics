@@ -39,8 +39,8 @@ describe("Google sync", () => {
     await db.insert(schema.sites).values({ clientId, domain: "exceptionalelectric.com", siteKey: "ee1", ingestToken: "tok" });
     Object.assign(process.env, { GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "sec", GOOGLE_ADS_DEVELOPER_TOKEN: "dev", GOOGLE_ADS_LOGIN_CUSTOMER_ID: "111-222-3333" });
     const { saveConnection } = await import("@/lib/google");
-    await saveConnection({ refreshToken: "rt", email: "team@silverbackweb.com", scope: "x" });
-    await db.insert(schema.integrations).values([{ clientId, kind: "google_ads", externalId: "1234567890" }, { clientId, kind: "gsc", externalId: "sc-domain:exceptionalelectric.com" }]);
+    await saveConnection({ refreshToken: "rt", email: "team@silverbackweb.com", scope: "openid https://www.googleapis.com/auth/analytics.readonly" });
+    await db.insert(schema.integrations).values([{ clientId, kind: "google_ads", externalId: "1234567890" }, { clientId, kind: "gsc", externalId: "sc-domain:exceptionalelectric.com" }, { clientId, kind: "ga4", externalId: "987654" }]);
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const body = init?.body ? String(init.body) : "";
       const json = (j: object) => new Response(JSON.stringify(j));
@@ -57,6 +57,11 @@ describe("Google sync", () => {
           { segments: { date: "2026-11-16" }, campaign: { id: "555", name: "LSA", advertisingChannelType: "LOCAL_SERVICES" }, metrics: { impressions: "10", clicks: "0", costMicros: "45000000", conversions: 0 } },
         ] });
       }
+      if (url.includes("analyticsadmin.googleapis.com")) return json({ accountSummaries: [{ displayName: "Exceptional Electric", propertySummaries: [{ property: "properties/987654", displayName: "exceptionalelectric.com" }] }] });
+      if (url.includes("analyticsdata.googleapis.com/v1beta/properties/987654:runReport")) return json({ rows: [
+        { dimensionValues: [{ value: "20261130" }, { value: "Organic Search" }], metricValues: [{ value: "120" }, { value: "100" }, { value: "80" }, { value: "6" }] },
+        { dimensionValues: [{ value: "20261130" }, { value: "Paid Search" }], metricValues: [{ value: "40" }, { value: "38" }, { value: "25" }, { value: "3" }] },
+      ] });
       if (url.endsWith("/webmasters/v3/sites")) return json({ siteEntry: [{ siteUrl: "sc-domain:exceptionalelectric.com", permissionLevel: "siteOwner" }] });
       if (url.includes("searchAnalytics")) {
         const dims = JSON.parse(body).dimensions[0];
@@ -82,6 +87,10 @@ describe("Google sync", () => {
     expect(lsa.find((l) => l.type === "chat")!.status).toBe("spam");
     expect((await db.select().from(schema.gscDaily)).length).toBe(2);
     expect((await db.select().from(schema.gscTop)).length).toBe(2);
+    const ga = await db.select().from(schema.ga4Daily);
+    expect(ga.map((g) => [g.day, g.channelGroup, g.sessions, g.engagedSessions, g.keyEvents]).sort()).toEqual([["2026-11-30", "Organic Search", 120, 80, 6], ["2026-11-30", "Paid Search", 40, 25, 3]]);
+    const adsCfg = (await db.select().from(schema.integrations).where(eq(schema.integrations.kind, "google_ads")))[0].config;
+    expect(adsCfg).toMatchObject({ autoTagging: false, finalUrlSuffix: null });
     const ints = await db.select().from(schema.integrations);
     expect(ints.every((i) => i.lastSyncAt && !i.lastSyncError)).toBe(true);
     expect(await googleHourly()).toEqual([]); // not due again yet
@@ -96,5 +105,7 @@ describe("Google sync", () => {
     expect(html.replace(/<!-- -->/g, "")).toContain("Exceptional Electric · 123-456-7890");
     expect(html).toContain("sc-domain:exceptionalelectric.com");
     expect(html).toContain("syncs every night");
+    expect(html.replace(/<!-- -->/g, "")).toContain("exceptionalelectric.com (Exceptional Electric) · 987654");
+    expect(html).toContain("Google Analytics returning data");
   });
 });

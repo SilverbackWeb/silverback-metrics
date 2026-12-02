@@ -16,6 +16,7 @@ export type VerifyFacts = {
   lastCallAt: Date | null;
   ads: { connected: boolean; lastSyncAt: Date | null; error: string | null; lastSpendDay: string | null; autoTagging: boolean | null; finalUrlSuffix: string | null } | null;
   gsc: { connected: boolean; lastSyncAt: Date | null; error: string | null; lastDay: string | null } | null;
+  ga4?: { connected: boolean; lastSyncAt: Date | null; error: string | null; lastDay: string | null; needsReconnect: boolean } | null;
   lastGbpVisitAt: Date | null;
   gbpLinkExample: string; // e.g. https://site.com/?utm_source=google&utm_medium=organic&utm_campaign=gbp
 };
@@ -87,6 +88,15 @@ export function verifyChecks(f: VerifyFacts): Check[] {
       : g.lastDay && daysSince(g.lastDay, now) <= 6
         ? { status: "good", title: "Search Console returning data", detail: `Data through ${g.lastDay} (Google runs 2 to 3 days behind)` }
         : { status: "warn", title: "Search Console returning data", detail: g.lastSyncAt ? (g.lastDay ? `Newest data is ${g.lastDay}.` : "Synced, but Google returned no search data yet.") : "Waiting for the first sync." });
+
+  const ga = f.ga4;
+  out.push(!ga?.connected
+    ? { status: "warn", title: "Google Analytics returning data", detail: ga?.needsReconnect ? "Reconnect Google below to add Analytics access, then pick the GA4 property." : "Not connected. Pick the GA4 property below." }
+    : ga.error
+      ? { status: "bad", title: "Google Analytics returning data", detail: `Last sync failed: ${ga.error}` }
+      : ga.lastDay && daysSince(ga.lastDay, now) <= 3
+        ? { status: "good", title: "Google Analytics returning data", detail: `Visits synced through ${ga.lastDay}` }
+        : { status: "warn", title: "Google Analytics returning data", detail: ga.lastSyncAt ? (ga.lastDay ? `Newest data is ${ga.lastDay}. Is the GA4 tag still on the site?` : "Synced, but GA4 returned no visits. Check the GA4 tag is on the site.") : "Waiting for the first sync." });
 
   out.push(within(f.lastGbpVisitAt, 30)
     ? { status: "good", title: "Google Business Profile link has our UTMs", detail: `Last visit from the GBP link ${ago(f.lastGbpVisitAt, now)}` }

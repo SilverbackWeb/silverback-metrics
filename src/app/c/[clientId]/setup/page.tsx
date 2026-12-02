@@ -6,7 +6,7 @@ import { db, schema } from "@/db";
 import { requireClient, type Role } from "@/lib/access";
 import { hashPassword, tempPassword } from "@/lib/password";
 import { ClientShell } from "@/components/ClientShell";
-import { connection, digits, googleConfigured, listAdsAccounts, listGscSites } from "@/lib/google";
+import { connection, digits, googleConfigured, listAdsAccounts, listGa4Properties, listGscSites, missingGa4Scope } from "@/lib/google";
 import { syncClient } from "@/lib/google-sync";
 import { cleanDomain } from "@/lib/util";
 import { parseEmailList } from "@/lib/alerts";
@@ -76,9 +76,10 @@ async function saveGoogle(clientId: string, form: FormData) {
   "use server";
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
-  for (const kind of ["google_ads", "gsc"] as const) {
+  for (const kind of ["google_ads", "gsc", "ga4"] as const) {
+    if (!form.has(kind)) continue; // GA4 picker is hidden until Google is reconnected with Analytics access
     const v = String(form.get(kind) ?? "").trim();
-    const ext = kind === "google_ads" ? digits(v) : v;
+    const ext = kind === "gsc" ? v : digits(v);
     await db.delete(schema.integrations).where(and(eq(schema.integrations.clientId, client.id), eq(schema.integrations.kind, kind)));
     if (ext) await db.insert(schema.integrations).values({ clientId: client.id, kind, externalId: ext });
   }
@@ -153,16 +154,22 @@ export default async function Setup({ params, searchParams }: { params: Promise<
   const gConfigured = googleConfigured();
   const gConn = gConfigured ? await connection() : null;
   const ints = await db.select().from(schema.integrations).where(eq(schema.integrations.clientId, client.id));
-  const adsInt = ints.find((i) => i.kind === "google_ads"), gscInt = ints.find((i) => i.kind === "gsc");
-  let adsAccounts: { id: string; name: string }[] = [], gscSites: string[] = [], listError: string | null = null;
+  const adsInt = ints.find((i) => i.kind === "google_ads"), gscInt = ints.find((i) => i.kind === "gsc"), ga4Int = ints.find((i) => i.kind === "ga4");
+  const needsGa4 = !!gConn && missingGa4Scope(gConn.scopes);
+  let adsAccounts: { id: string; name: string }[] = [], gscSites: string[] = [], ga4Props: { id: string; name: string }[] = [], listError: string | null = null, ga4Error: string | null = null;
   if (gConn) {
-    try { [adsAccounts, gscSites] = await Promise.all([listAdsAccounts().catch((x) => { listError = (x as Error).message; return []; }), listGscSites()]); }
-    catch (x) { listError = (x as Error).message; }
+    try {
+      [adsAccounts, gscSites, ga4Props] = await Promise.all([
+        listAdsAccounts().catch((x) => { listError = (x as Error).message; return []; }),
+        listGscSites(),
+        needsGa4 ? Promise.resolve([]) : listGa4Properties().catch((x) => { ga4Error = (x as Error).message; return []; }),
+      ]);
+    } catch (x) { listError = (x as Error).message; }
   }
   const domain = sites[0]?.domain ? cleanDomain(sites[0].domain) : client.website ? cleanDomain(client.website) : "";
   const gscGuess = gscInt?.externalId ?? gscSites.find((u) => cleanDomain(u.replace(/^sc-domain:/, "")) === domain) ?? "";
   const siteIds = sites.map((x) => x.id);
-  const [[testLead], [spendDay], [gscDay], [gbpVisit]] = await Promise.all([
+  const [[testLead], [spendDay], [gscDay], [gbpVisit], [gaDay]] = await Promise.all([
     db.select({ at: schema.leads.createdAt }).from(schema.leads)
       .where(and(eq(schema.leads.clientId, client.id), sql`lower(${schema.leads.utmSource}) = 'test'`)).orderBy(desc(schema.leads.createdAt)).limit(1),
     db.select({ day: sql<string | null>`max(${schema.adsDaily.day})::text` }).from(schema.adsDaily).where(and(eq(schema.adsDaily.clientId, client.id), sql`${schema.adsDaily.costMicros} > 0`)),
@@ -170,6 +177,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
     siteIds.length
       ? db.select({ at: sql<Date | null>`max(${schema.touches.ts})` }).from(schema.touches).where(and(inArray(schema.touches.siteId, siteIds), eq(schema.touches.channel, "gbp")))
       : Promise.resolve([{ at: null }]),
+    db.select({ day: sql<string | null>`max(${schema.ga4Daily.day})::text` }).from(schema.ga4Daily).where(eq(schema.ga4Daily.clientId, client.id)),
   ]);
   const adsCfg = (adsInt?.config ?? {}) as { autoTagging?: boolean; finalUrlSuffix?: string | null };
   const clientFacts = {
@@ -178,6 +186,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
     ads: adsInt ? { connected: !!adsInt.externalId, lastSyncAt: adsInt.lastSyncAt, error: adsInt.lastSyncError, lastSpendDay: spendDay?.day ?? null,
       autoTagging: typeof adsCfg.autoTagging === "boolean" ? adsCfg.autoTagging : null, finalUrlSuffix: adsCfg.finalUrlSuffix ?? null } : null,
     gsc: gscInt ? { connected: !!gscInt.externalId, lastSyncAt: gscInt.lastSyncAt, error: gscInt.lastSyncError, lastDay: gscDay?.day ?? null } : null,
+    ga4: { connected: !!ga4Int?.externalId, lastSyncAt: ga4Int?.lastSyncAt ?? null, error: ga4Int?.lastSyncError ?? null, lastDay: gaDay?.day ?? null, needsReconnect: needsGa4 },
     lastGbpVisitAt: gbpVisit?.at ? new Date(gbpVisit.at) : null,
   };
   const costs = await db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, client.id))
@@ -197,7 +206,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
           <div className="cols" key={s.id}>
             <section className="panel"><div className="ph"><h2>Verify · {s.domain}</h2><span>{checks.filter((c) => c.status === "good").length} of {checks.length} passing</span></div>
               <div>{checks.map((c) => <div className="check" key={c.title}><i className="sd" style={{ background: col[c.status] }} /><div><b>{c.title}</b><span>{c.detail}</span></div></div>)}</div>
-              <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Green is working, yellow needs a look or doesn&apos;t apply, red is broken. Google Ads and Search Console are connected in the panel below.</p>
+              <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Green is working, yellow needs a look or doesn&apos;t apply, red is broken. Google accounts are connected in the panel below.</p>
             </section>
             <section className="panel"><div className="ph"><h2>Install</h2></div>
               <p style={{ margin: 0, fontSize: 13.5 }}>1. Paste in the site header (Elementor → Custom Code):</p>
@@ -227,7 +236,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
 
       <section className="panel" id="costs">
         <div className="ph"><h2>Monthly costs</h2><span>{activeNow.size ? `${money([...activeNow.values()].reduce((x, y) => x + y, 0))} a month right now` : "none yet"}</span></div>
-        <p style={{ margin: 0, fontSize: 14 }}>Google Ads and Local Services spend come from Google automatically. Add anything else the client pays for a channel: the SEO or GBP retainer, Facebook or Yelp spend, a management fee on top of ad spend. A cost repeats every month from its start month until you add a newer one for that channel (enter 0 to stop it). It drives cost per lead and return on the Overview.</p>
+        <p style={{ margin: 0, fontSize: 14 }}>Google Ads and Local Services spend come from Google automatically. Add anything else spent on a channel, such as Facebook or Yelp spend, or your own retainer if you want to see the true return. <b>Only the team sees these:</b> client logins never see them, and their cost per lead and return use Google ad spend only. A cost repeats every month from its start month until you add a newer one for that channel (enter 0 to stop it).</p>
         <div className="tbl"><table>
           <thead><tr><th>Channel</th><th>From</th><th className="n">Per month</th><th className="hide-s">Note</th><th></th></tr></thead>
           <tbody>
@@ -249,7 +258,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
           </select>
           <input name="amount" inputMode="decimal" placeholder="$ per month" aria-label="Dollars per month" required style={{ width: 130 }} />
           <input name="fromMonth" type="month" defaultValue={thisMonth} aria-label="Starting month" required />
-          <input name="note" placeholder="Note, e.g. SEO retainer" aria-label="Note" />
+          <input name="note" placeholder="Note, e.g. Facebook ads" aria-label="Note" />
           <button className="btn" type="submit">Add cost</button>
         </form>
         {c === "saved" && <p className="notice">Saved.</p>}
@@ -257,7 +266,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
       </section>
 
       <section className="panel" id="google">
-        <div className="ph"><h2>Google Ads, Local Services &amp; Search Console</h2><span>{gConn ? `connected as ${gConn.email ?? "Google account"}` : "not connected"}</span></div>
+        <div className="ph"><h2>Google Ads, Local Services, Search Console &amp; Analytics</h2><span>{gConn ? `connected as ${gConn.email ?? "Google account"}` : "not connected"}</span></div>
         {google === "connected" && <p className="notice">Google is connected. Pick this client&apos;s accounts below.</p>}
         {google && google !== "connected" && <p className="err">Google sign-in didn&apos;t finish ({google}). Try again.</p>}
         {!gConfigured ? <p className="vsub" style={{ margin: 0 }}>The Google app keys aren&apos;t set up on the server yet.</p>
@@ -279,11 +288,23 @@ export default async function Setup({ params, searchParams }: { params: Promise<
                   {gscInt?.externalId && !gscSites.includes(gscInt.externalId) && <option value={gscInt.externalId}>{gscInt.externalId}</option>}
                   {gscSites.map((u) => <option key={u} value={u}>{u}</option>)}
                 </select></label>
+              {needsGa4 ? (
+                <p className="notice" style={{ margin: 0 }}>To add Google Analytics, reconnect Google once so it can read GA4.{" "}
+                  {user.agencyRole === "agency_admin" && <a href={`/api/google/connect?back=${encodeURIComponent(`/c/${client.id}/setup#google`)}`}>Reconnect Google</a>}</p>
+              ) : (
+                <label className="field" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>Google Analytics 4 property
+                  <select name="ga4" defaultValue={ga4Int?.externalId ?? ""}>
+                    <option value="">Not connected</option>
+                    {ga4Int?.externalId && !ga4Props.some((p) => p.id === ga4Int.externalId) && <option value={ga4Int.externalId}>{ga4Int.externalId}</option>}
+                    {ga4Props.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}
+                  </select>
+                  {ga4Error && <span className="err">{ga4Error}</span>}</label>
+              )}
               <div className="filters"><button className="btn" type="submit">Save and sync</button>
-                {(adsInt || gscInt) && <button className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</button>}</div>
+                {(adsInt || gscInt || ga4Int) && <button className="pill" type="submit" formAction={syncGoogleNow.bind(null, client.id)}>Sync now</button>}</div>
             </form>
             {g === "saved" && <p className="notice">Saved and synced.</p>}
-            {[adsInt && ["Google Ads", adsInt], gscInt && ["Search Console", gscInt]].filter(Boolean).map((x) => {
+            {[adsInt && ["Google Ads", adsInt], gscInt && ["Search Console", gscInt], ga4Int && ["Google Analytics", ga4Int]].filter(Boolean).map((x) => {
               const [label, i] = x as [string, typeof ints[number]];
               return <div className="check" key={label}><i className="sd" style={{ background: i.lastSyncError ? "var(--bad)" : i.lastSyncAt ? "var(--good)" : "var(--warn)" }} />
                 <div><b>{label}</b><span>{i.lastSyncError ? `Last sync failed: ${i.lastSyncError}` : i.lastSyncAt ? `Synced ${ago(i.lastSyncAt)} · syncs every night` : "Waiting for first sync"}</span></div></div>;

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireClient } from "@/lib/access";
-import { channelCostsInMonth, leadsInMonth, resolveMonth } from "@/lib/queries";
+import { channelCostsInMonth, leadsInMonth, resolveMonth, visitsInMonth } from "@/lib/queries";
 import { byWeek, channelRoi, money, monthLabel, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
 import { ChannelTag, Delta, Swatch, chColor, chLabel } from "@/components/ui";
@@ -10,14 +10,18 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
   const mo = resolveMonth((await searchParams).m, tz);
-  const [leads, prevLeads, costs, prevCosts] = await Promise.all([
+  const [leads, prevLeads, costs, prevCosts, visits] = await Promise.all([
     leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
-    channelCostsInMonth(client.id, mo.ym, tz), channelCostsInMonth(client.id, mo.prev, tz),
+    channelCostsInMonth(client.id, mo.ym, tz, user.isAgency), channelCostsInMonth(client.id, mo.prev, tz, user.isAgency),
+    visitsInMonth(client.id, mo.ym, tz),
   ]);
+  const sessions = visits.reduce((a, v) => a + v.sessions, 0);
   const s = summarize(leads), p = summarize(prevLeads);
   const roi = channelRoi(leads, costs.cost), prevRoi = channelRoi(prevLeads, prevCosts.cost);
   const channels = roi.rows;
   const hasCost = roi.total.costCents > 0;
+  // Monthly costs (which can include our own fees) are only ever counted in the team's view.
+  const withFees = user.isAgency && costs.recurring.size > 0;
   const [y, m] = mo.ym.split("-").map(Number);
   const weeks = byWeek(leads, tz, new Date(Date.UTC(y, m, 0)).getUTCDate());
   const pages = topLandingPages(leads);
@@ -37,7 +41,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
       </div>
       {hasCost && (
         <div className="kpis" aria-label="What it cost and what it got">
-          <div className="kpi"><span className="l">Marketing cost</span><span className="v">{money(roi.total.costCents)}</span><span className="d">{costs.hasAdSpend ? "ad spend plus monthly fees" : "monthly fees and spend"}</span></div>
+          <div className="kpi"><span className="l">{withFees ? "Marketing cost" : "Ad spend"}</span><span className="v">{money(roi.total.costCents)}</span><span className="d">{withFees ? "ad spend plus monthly costs · team view only" : "Google Ads and Local Services"}</span></div>
           <div className="kpi"><span className="l">Cost per lead</span><span className="v">{money(roi.total.costPerLeadCents)}</span><span className="d"><Delta pct={pctChange(roi.total.costPerLeadCents ?? 0, prevRoi.total.costPerLeadCents ?? 0)} lowerIsBetter vs={prevName} /></span></div>
           <div className="kpi"><span className="l">Cost per qualified lead</span><span className="v">{money(roi.total.costPerQualifiedCents)}</span><span className="d">{roi.total.paidQualified} qualified from paid channels</span></div>
           <div className="kpi"><span className="l">Return on cost</span><span className="v">{pct(roi.total.roi)}</span><span className="d">{money(roi.total.paidWonCents)} won from paid channels</span></div>
@@ -69,7 +73,13 @@ export default async function Overview({ params, searchParams }: { params: Promi
               </tr>))}</tbody></table></div>
         </section>
       </>)}
-      <p className="foot">{hasCost ? "Cost is Google Ads and Local Services spend plus the monthly fees set up for this account." : "Cost per lead and return show here once Google Ads is connected or monthly costs are added."} Rankings are on the SEO tab.</p>
+      {sessions > 0 && (
+        <section className="panel"><div className="ph"><h2>Website visits</h2><span>from Google Analytics · {sessions.toLocaleString("en-US")} visits, {s.leads ? `1 lead per ${Math.round(sessions / s.leads).toLocaleString("en-US")} visits` : "no leads yet"}</span></div>
+          <div className="tbl"><table><thead><tr><th>How they arrived (Google&apos;s grouping)</th><th className="n">Visits</th><th className="n hide-s">Engaged</th><th className="n">Key events</th></tr></thead>
+            <tbody>{visits.slice(0, 8).map((v) => <tr key={v.channelGroup}><td>{v.channelGroup}</td><td className="n">{v.sessions.toLocaleString("en-US")}</td><td className="n hide-s">{v.engaged.toLocaleString("en-US")}</td><td className="n">{Math.round(v.keyEvents).toLocaleString("en-US")}</td></tr>)}</tbody></table></div>
+        </section>
+      )}
+      <p className="foot">{withFees ? "Team view: cost includes the monthly costs from the Setup tab. Client logins only see Google Ads and Local Services spend." : hasCost ? "Cost is Google Ads and Local Services spend." : "Cost per lead and return show here once Google Ads is connected."} Rankings are on the SEO tab.</p>
     </ClientShell>
   );
 }
