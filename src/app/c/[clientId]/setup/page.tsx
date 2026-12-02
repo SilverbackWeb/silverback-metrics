@@ -10,6 +10,8 @@ import { connection, digits, googleConfigured, listAdsAccounts, listGscSites } f
 import { syncClient } from "@/lib/google-sync";
 import { cleanDomain } from "@/lib/util";
 import { parseEmailList } from "@/lib/alerts";
+import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
+import { CHANNEL_ORDER, costsForMonth, currentMonth, money, monthLabel } from "@/lib/reports";
 
 const FLASH = "sbm_flash";
 
@@ -91,6 +93,33 @@ async function saveAlerts(clientId: string, form: FormData) {
   redirect(`/c/${clientId}/setup?a=saved#alerts`);
 }
 
+async function saveCost(clientId: string, form: FormData) {
+  "use server";
+  const { user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  const channel = String(form.get("channel") ?? "");
+  const fromMonth = String(form.get("fromMonth") ?? "");
+  const dollars = Number(String(form.get("amount") ?? "").replace(/[$,\s]/g, ""));
+  if (!(channel in CHANNEL_LABELS) || !/^\d{4}-\d{2}$/.test(fromMonth) || !Number.isFinite(dollars) || dollars < 0 || dollars > 10_000_000) {
+    redirect(`/c/${clientId}/setup?c=bad#costs`);
+  }
+  const note = String(form.get("note") ?? "").trim().slice(0, 200) || null;
+  const row = { clientId, channel, fromMonth, monthlyCents: Math.round(dollars * 100), note, updatedAt: new Date() };
+  await db.insert(schema.channelCosts).values(row).onConflictDoUpdate({
+    target: [schema.channelCosts.clientId, schema.channelCosts.channel, schema.channelCosts.fromMonth],
+    set: { monthlyCents: row.monthlyCents, note: row.note, updatedAt: row.updatedAt },
+  });
+  redirect(`/c/${clientId}/setup?c=saved#costs`);
+}
+
+async function removeCost(clientId: string, channel: string, fromMonth: string) {
+  "use server";
+  const { user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  await db.delete(schema.channelCosts).where(and(eq(schema.channelCosts.clientId, clientId), eq(schema.channelCosts.channel, channel), eq(schema.channelCosts.fromMonth, fromMonth)));
+  redirect(`/c/${clientId}/setup#costs`);
+}
+
 async function syncGoogleNow(clientId: string) {
   "use server";
   const { client, user } = await requireClient(clientId);
@@ -105,9 +134,9 @@ function ago(d: Date | null) {
   return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
 }
 
-export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string }> }) {
+export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string; c?: string }> }) {
   const { clientId } = await params;
-  const { e, g, google, a } = await searchParams;
+  const { e, g, google, a, c } = await searchParams;
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
   const base = await appUrl();
@@ -137,6 +166,10 @@ export default async function Setup({ params, searchParams }: { params: Promise<
   const domain = sites[0]?.domain ? cleanDomain(sites[0].domain) : client.website ? cleanDomain(client.website) : "";
   const gscGuess = gscInt?.externalId ?? gscSites.find((u) => cleanDomain(u.replace(/^sc-domain:/, "")) === domain) ?? "";
   const day = 864e5;
+  const costs = await db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, client.id))
+    .orderBy(schema.channelCosts.channel, desc(schema.channelCosts.fromMonth));
+  const thisMonth = currentMonth(client.timezone);
+  const activeNow = costsForMonth(costs, thisMonth);
 
   return (
     <ClientShell client={client} active="setup" isAgency>
@@ -185,6 +218,37 @@ export default async function Setup({ params, searchParams }: { params: Promise<
           <div className="filters"><button className="btn" type="submit">Save</button></div>
         </form>
         {a === "saved" && <p className="notice">Saved.</p>}
+      </section>
+
+      <section className="panel" id="costs">
+        <div className="ph"><h2>Monthly costs</h2><span>{activeNow.size ? `${money([...activeNow.values()].reduce((x, y) => x + y, 0))} a month right now` : "none yet"}</span></div>
+        <p style={{ margin: 0, fontSize: 14 }}>Google Ads and Local Services spend come from Google automatically. Add anything else the client pays for a channel: the SEO or GBP retainer, Facebook or Yelp spend, a management fee on top of ad spend. A cost repeats every month from its start month until you add a newer one for that channel (enter 0 to stop it). It drives cost per lead and return on the Overview.</p>
+        <div className="tbl"><table>
+          <thead><tr><th>Channel</th><th>From</th><th className="n">Per month</th><th className="hide-s">Note</th><th></th></tr></thead>
+          <tbody>
+            {costs.length === 0 && <tr><td colSpan={5} className="empty">No monthly costs yet.</td></tr>}
+            {costs.map((r) => (
+              <tr key={`${r.channel}-${r.fromMonth}`}>
+                <td>{CHANNEL_LABELS[r.channel as Channel] ?? r.channel}</td>
+                <td>{monthLabel(r.fromMonth)}{r.monthlyCents === 0 ? " (stopped)" : ""}</td>
+                <td className="n">{money(r.monthlyCents)}</td>
+                <td className="hide-s">{r.note ?? ""}</td>
+                <td className="n"><form action={removeCost.bind(null, client.id, r.channel, r.fromMonth)} style={{ display: "inline" }}><button className="pill" type="submit">Remove</button></form></td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+        <form action={saveCost.bind(null, client.id)} className="filters">
+          <select name="channel" aria-label="Channel" defaultValue="organic_search">
+            {CHANNEL_ORDER.map((ch) => <option key={ch} value={ch}>{CHANNEL_LABELS[ch]}</option>)}
+          </select>
+          <input name="amount" inputMode="decimal" placeholder="$ per month" aria-label="Dollars per month" required style={{ width: 130 }} />
+          <input name="fromMonth" type="month" defaultValue={thisMonth} aria-label="Starting month" required />
+          <input name="note" placeholder="Note, e.g. SEO retainer" aria-label="Note" />
+          <button className="btn" type="submit">Add cost</button>
+        </form>
+        {c === "saved" && <p className="notice">Saved.</p>}
+        {c === "bad" && <p className="err">Pick a channel, a starting month and a dollar amount.</p>}
       </section>
 
       <section className="panel" id="google">

@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, lt } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db, schema } from "@/db";
-import { currentMonth, monthRange, shiftMonth } from "./reports";
+import { costsForMonth, currentMonth, monthRange, shiftMonth } from "./reports";
 
 /** Resolve ?m=YYYY-MM against the client's time zone; never past the current month. */
 export function resolveMonth(param: string | undefined, tz: string) {
@@ -25,3 +25,27 @@ export async function loadLead(clientId: string, leadId: string) {
   return lead;
 }
 
+
+/**
+ * What each channel cost in a month, in cents: Google Ads and Local Services spend synced from Google,
+ * plus the recurring costs entered on the Setup tab (SEO retainer, other ad platforms, fees).
+ */
+export async function channelCostsInMonth(clientId: string, ym: string, tz: string) {
+  const { start, end } = monthRange(ym, tz);
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const [spend, manual] = await Promise.all([
+    db.select({
+      lsa: sql<boolean>`${schema.adsDaily.channelType} = 'LOCAL_SERVICES'`,
+      micros: sql<number>`sum(${schema.adsDaily.costMicros})::float8`,
+    }).from(schema.adsDaily)
+      .where(and(eq(schema.adsDaily.clientId, clientId), gte(schema.adsDaily.day, day(start)), lt(schema.adsDaily.day, day(end))))
+      .groupBy(sql`1`),
+    db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, clientId)),
+  ]);
+  const cost = costsForMonth(manual, ym);
+  for (const r of spend) {
+    const ch = r.lsa ? "local_services" : "google_ads";
+    cost.set(ch, (cost.get(ch) ?? 0) + Math.round((r.micros ?? 0) / 1e4));
+  }
+  return { cost, hasAdSpend: spend.length > 0, recurring: costsForMonth(manual, ym) };
+}

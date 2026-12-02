@@ -71,6 +71,23 @@ describe("pages as the Silverback team", () => {
   });
 });
 
+describe("cost and return", () => {
+  it("overview shows cost per lead and return from ad spend plus monthly costs; setup lists the costs", async () => {
+    await as(agencyId, "Mike", true);
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    await holder.db!.insert(schema.adsDaily).values({ clientId: gateway, day, campaignId: "1", campaignName: "Roofing", clicks: 40, costMicros: 500_000_000 });
+    await holder.db!.insert(schema.channelCosts).values({ clientId: gateway, channel: "gbp", fromMonth: "2020-01", monthlyCents: 30000, note: "GBP management" });
+    const p = { params: Promise.resolve({ clientId: gateway }), searchParams: Promise.resolve({}) };
+    const ov = await render((await import("@/app/c/[clientId]/page")).default(p));
+    expect(ov).toContain("Cost per lead");
+    expect(ov).toContain("$800"); // $500 Ads + $300 GBP
+    expect(ov).toContain("+4,567%"); // GBP: ($14,000 - $300) / $300
+    const st = await render((await import("@/app/c/[clientId]/setup/page")).default(p));
+    expect(st).toContain("Monthly costs");
+    expect(st).toContain("GBP management");
+  });
+});
+
 describe("pages as a client owner", () => {
   it("goes straight to their own dashboard and cannot open another client", async () => {
     await as(ownerId, "Dana Keller", false);

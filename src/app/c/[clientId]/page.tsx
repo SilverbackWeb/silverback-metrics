@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireClient } from "@/lib/access";
-import { leadsInMonth, resolveMonth } from "@/lib/queries";
-import { byChannel, byWeek, money, monthLabel, pctChange, summarize, topLandingPages } from "@/lib/reports";
+import { channelCostsInMonth, leadsInMonth, resolveMonth } from "@/lib/queries";
+import { byWeek, channelRoi, money, monthLabel, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
 import { ChannelTag, Delta, Swatch, chColor, chLabel } from "@/components/ui";
 
@@ -10,9 +10,14 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
   const mo = resolveMonth((await searchParams).m, tz);
-  const [leads, prevLeads] = await Promise.all([leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz)]);
+  const [leads, prevLeads, costs, prevCosts] = await Promise.all([
+    leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
+    channelCostsInMonth(client.id, mo.ym, tz), channelCostsInMonth(client.id, mo.prev, tz),
+  ]);
   const s = summarize(leads), p = summarize(prevLeads);
-  const channels = byChannel(leads);
+  const roi = channelRoi(leads, costs.cost), prevRoi = channelRoi(prevLeads, prevCosts.cost);
+  const channels = roi.rows;
+  const hasCost = roi.total.costCents > 0;
   const [y, m] = mo.ym.split("-").map(Number);
   const weeks = byWeek(leads, tz, new Date(Date.UTC(y, m, 0)).getUTCDate());
   const pages = topLandingPages(leads);
@@ -30,6 +35,14 @@ export default async function Overview({ params, searchParams }: { params: Promi
         <div className="kpi"><span className="l">Calls · forms</span><span className="v">{s.calls} · {s.forms}</span><span className="d">{s.spam ? `${s.spam} spam filtered out` : "No spam this month"}</span></div>
         <div className="kpi"><span className="l">Won revenue</span><span className="v">{money(s.wonCents)}</span><span className="d">{s.won} job{s.won === 1 ? "" : "s"} marked won</span></div>
       </div>
+      {hasCost && (
+        <div className="kpis" aria-label="What it cost and what it got">
+          <div className="kpi"><span className="l">Marketing cost</span><span className="v">{money(roi.total.costCents)}</span><span className="d">{costs.hasAdSpend ? "ad spend plus monthly fees" : "monthly fees and spend"}</span></div>
+          <div className="kpi"><span className="l">Cost per lead</span><span className="v">{money(roi.total.costPerLeadCents)}</span><span className="d"><Delta pct={pctChange(roi.total.costPerLeadCents ?? 0, prevRoi.total.costPerLeadCents ?? 0)} lowerIsBetter vs={prevName} /></span></div>
+          <div className="kpi"><span className="l">Cost per qualified lead</span><span className="v">{money(roi.total.costPerQualifiedCents)}</span><span className="d">{roi.total.paidQualified} qualified from paid channels</span></div>
+          <div className="kpi"><span className="l">Return on cost</span><span className="v">{pct(roi.total.roi)}</span><span className="d">{money(roi.total.paidWonCents)} won from paid channels</span></div>
+        </div>
+      )}
 
       {s.leads === 0 ? (
         <section className="panel"><p className="empty">No leads in {monthLabel(mo.ym)} yet. They show up here as soon as a form is submitted or a call comes in.</p></section>
@@ -44,17 +57,19 @@ export default async function Overview({ params, searchParams }: { params: Promi
               <tbody>{pages.length ? pages.map(([pg, n]) => <tr key={pg}><td>{pg}</td><td className="n">{n}</td></tr>) : <tr><td colSpan={2} className="empty">No landing pages recorded.</td></tr>}</tbody></table></div>
           </section>
         </div>
-        <section className="panel"><div className="ph"><h2>Where leads came from</h2><span>last way they found you before reaching out</span></div>
-          <div className="tbl"><table><thead><tr><th>Source</th><th className="hide-s" style={{ width: "30%" }}></th><th className="n">Leads</th><th className="n">Qualified</th><th className="n">Won</th><th className="n">Revenue</th></tr></thead>
+        <section className="panel"><div className="ph"><h2>Where leads came from</h2><span>last way they found you before reaching out{hasCost ? " · return is (won revenue − cost) ÷ cost" : ""}</span></div>
+          <div className="tbl"><table><thead><tr><th>Source</th><th className="hide-s" style={{ width: hasCost ? "16%" : "30%" }}></th><th className="n">Leads</th><th className="n">Qualified</th><th className="n">Won</th><th className="n">Revenue</th>
+            {hasCost && <><th className="n">Cost</th><th className="n">Cost / lead</th><th className="n hide-s">Cost / qualified</th><th className="n">Return</th></>}</tr></thead>
             <tbody>{channels.map((c) => (
               <tr key={c.channel} className="click">
                 <td><Link className="rowlink" href={`${base}/leads?m=${mo.ym}&ch=${c.channel}`}><ChannelTag channel={c.channel} /></Link></td>
                 <td className="hide-s"><div className="minibar"><i style={{ width: `${(c.leads / max) * 100}%`, background: chColor(c.channel) }} /></div></td>
                 <td className="n">{c.leads}</td><td className="n">{c.qualified}</td><td className="n">{c.won}</td><td className="n">{money(c.wonCents)}</td>
+                {hasCost && <><td className="n">{c.costCents ? money(c.costCents) : "—"}</td><td className="n">{money(c.costPerLeadCents)}</td><td className="n hide-s">{money(c.costPerQualifiedCents)}</td><td className="n">{pct(c.roi)}</td></>}
               </tr>))}</tbody></table></div>
         </section>
       </>)}
-      <p className="foot">Google Ads spend and map heat maps are added in the next phases. Rankings are on the SEO tab.</p>
+      <p className="foot">{hasCost ? "Cost is Google Ads and Local Services spend plus the monthly fees set up for this account." : "Cost per lead and return show here once Google Ads is connected or monthly costs are added."} Rankings are on the SEO tab.</p>
     </ClientShell>
   );
 }
