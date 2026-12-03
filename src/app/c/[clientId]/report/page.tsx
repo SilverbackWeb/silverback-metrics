@@ -7,7 +7,8 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
-import { channelCostsInMonth, leadsInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { channelCostsInMonth, leadsInMonth, phoneClicksInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { PhoneClicks } from "@/components/PhoneClicks";
 import { TRACKING_UPGRADE_LABEL, channelRoi, estimateOrganic, money, monthLabel, monthRange, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
 import { SearchProof, UnattributedNote } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
@@ -34,7 +35,7 @@ export default async function Report({ params, searchParams }: { params: Promise
   const mo = resolveMonth(sp.m, tz);
   const { start, end } = monthRange(mo.ym, tz);
   const day = (d: Date) => d.toISOString().slice(0, 10);
-  const [leads, prevLeads, costs, prevCosts, visits, search, [note], camps] = await Promise.all([
+  const [leads, prevLeads, costs, prevCosts, visits, search, [note], camps, phoneClicks] = await Promise.all([
     leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
     channelCostsInMonth(client.id, mo.ym, tz), channelCostsInMonth(client.id, mo.prev, tz), // ad spend only, by design
     visitsInMonth(client.id, mo.ym, tz),
@@ -43,6 +44,7 @@ export default async function Report({ params, searchParams }: { params: Promise
     db.select({ campaignId: schema.adsDaily.campaignId, name: sql<string>`max(${schema.adsDaily.campaignName})`, cost: sql<number>`sum(${schema.adsDaily.costMicros})::float8`, type: sql<string>`max(${schema.adsDaily.channelType})` })
       .from(schema.adsDaily).where(and(eq(schema.adsDaily.clientId, client.id), gte(schema.adsDaily.day, day(start)), lt(schema.adsDaily.day, day(end))))
       .groupBy(schema.adsDaily.campaignId),
+    phoneClicksInMonth(client.id, mo.ym, tz),
   ]);
   const s = summarize(leads), p = summarize(prevLeads);
   const roi = channelRoi(leads, costs.cost), prevRoi = channelRoi(prevLeads, prevCosts.cost);
@@ -101,6 +103,7 @@ export default async function Report({ params, searchParams }: { params: Promise
             </tbody></table></div>
         </section>
         <UnattributedNote count={unattributed} estimate={estimateOrganic(unattributed, visits)} ym={mo.ym} />
+        <PhoneClicks rows={phoneClicks} />
         <SearchProof rows={search} ym={mo.ym} />
 
         <div className="cols even">
