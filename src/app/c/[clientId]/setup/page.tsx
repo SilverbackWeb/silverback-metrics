@@ -237,14 +237,16 @@ export default async function Setup({ params, searchParams }: { params: Promise<
               <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Green is working, yellow needs a look or doesn&apos;t apply, red is broken. Google accounts are connected in the panel below.</p>
             </section>
             <section className="panel"><div className="ph"><h2>Install</h2></div>
-              <p style={{ margin: 0, fontSize: 13.5 }}>1. Paste in the site header (Elementor → Custom Code):</p>
-              <pre className="snip">{`<script async src="${base}/t.js" data-site="${s.siteKey}"></script>`}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>1. Paste in the site header (Elementor → Custom Code, Code Snippets, or a Tag Manager Custom HTML tag). This loader form keeps working when SiteGround Optimizer or another plugin combines scripts:</p>
+              <pre className="snip">{loaderSnippet(base, s.siteKey)}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>2. On every Elementor form, add a <b>Hidden</b> field with ID <b>sb_data</b>.</p>
               <p style={{ margin: 0, fontSize: 13.5 }}>3. Add a <b>Webhook</b> action with this URL and turn on <b>Advanced Data</b>:</p>
               <pre className="snip">{hook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>4. If the client uses CallRail: in CallRail go to <b>Settings → Integrations → Webhooks</b> and paste this as the <b>Post-Call</b> webhook:</p>
               <pre className="snip">{callHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>5. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}>5. If the site uses a <b>Jotform</b> embed: in Jotform go to <b>Settings → Integrations → WebHooks</b> and add the URL below. For full tracking, add a <b>Hidden</b> field whose unique name is <b>sb_vid</b> (Jotform&apos;s own utm_source, gclid, landing_page and referrer hidden fields are also read).</p>
+              <pre className="snip">{formHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>6. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
               <pre className="snip">{formHook}</pre>
               <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Keep these webhook URLs private: they let anyone post leads to this client.</p>
             </section>
@@ -396,4 +398,15 @@ export default async function Setup({ params, searchParams }: { params: Promise<
       </section>
     </ClientShell>
   );
+}
+
+function loaderSnippet(base: string, siteKey: string) {
+  return `<script>
+(function () {
+  var s = document.createElement('script');
+  s.async = true;
+  s.src = '${base}/t.js?site=${siteKey}';
+  document.head.appendChild(s);
+})();
+</script>`;
 }

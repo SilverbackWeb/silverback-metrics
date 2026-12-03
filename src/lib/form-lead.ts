@@ -24,7 +24,7 @@ export async function saveFormLead(site: Site, body: ParsedLead, source: string,
   const [lead] = await withRetry(() => db.insert(schema.leads).values({
     clientId: site.clientId,
     siteId: site.id,
-    visitorId: attr?.vid ?? null,
+    visitorId: attr?.vid || null,
     type: "form",
     source,
     status: spam.score >= 2 ? "spam" : "new",
@@ -89,9 +89,19 @@ export async function attributionFromBeacon(siteId: string, lead: { email?: stri
     if (/sb_data|sb-data/.test(k)) { const d = parseSbData(v); if (d) return d; }
   }
 
-  const [visitor] = await db.select().from(schema.visitors).where(eq(schema.visitors.id, match.visitorId)).limit(1);
-  const ids = [visitor?.firstTouchId, visitor?.lastTouchId].filter(Boolean) as string[];
+  return attributionForVisitor(siteId, match.visitorId, match.sessionId ?? undefined);
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Rebuild a visitor's attribution (first and last touch) from what the snippet stored for them. */
+export async function attributionForVisitor(siteId: string, visitorId: string, sessionId?: string): Promise<SbData | null> {
+  if (!UUID_RE.test(visitorId)) return null;
+  const [visitor] = await db.select().from(schema.visitors)
+    .where(and(eq(schema.visitors.id, visitorId), eq(schema.visitors.siteId, siteId))).limit(1);
+  if (!visitor) return null;
+  const ids = [visitor.firstTouchId, visitor.lastTouchId].filter(Boolean) as string[];
   const rows = ids.length ? await db.select().from(schema.touches).where(inArray(schema.touches.id, ids)) : [];
-  const ft = rows.find((r) => r.id === visitor?.firstTouchId), lt = rows.find((r) => r.id === visitor?.lastTouchId);
-  return { v: 1, vid: match.visitorId, sid: match.sessionId ?? undefined, ga: visitor?.gaClientId ?? null, ft: ft ? rowToTouch(ft) : undefined, lt: lt ? rowToTouch(lt) : undefined };
+  const ft = rows.find((r) => r.id === visitor.firstTouchId), lt = rows.find((r) => r.id === visitor.lastTouchId);
+  return { v: 1, vid: visitorId, sid: sessionId, ga: visitor.gaClientId ?? null, ft: ft ? rowToTouch(ft) : undefined, lt: lt ? rowToTouch(lt) : undefined };
 }

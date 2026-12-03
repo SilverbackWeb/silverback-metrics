@@ -4,7 +4,7 @@
  *
  * - Gives each visitor a random ID (no personal info in cookies).
  * - Records first touch and last non-direct touch (UTMs, click IDs, referrer, landing page).
- * - Fills hidden form fields (sb_data, plus optional utm_* / gclid fields).
+ * - Fills hidden form fields (sb_data, plus optional utm_* / gclid fields), and passes them into Jotform iframes.
  * - Sends pageview, tel: click and backup form-submit beacons to /api/collect.
  */
 (function () {
@@ -141,7 +141,32 @@
       var els = document.querySelectorAll('input[type="hidden"][name="form_fields[' + p + ']"], input[type="hidden"][name="' + p + '"]');
       for (var k = 0; k < els.length; k++) if (!els[k].value) els[k].value = src[p];
     }
+    filled += fillJotforms();
     if (filled && !reportedField) { reportedField = true; send("field_found", { count: filled }); }
+  }
+
+  // Jotform embeds are iframes we can't reach into, so pass the attribution in the iframe URL instead.
+  // Jotform prefills hidden fields whose unique names match (utm_source, gclid, landing_page, referrer, sb_vid).
+  function fillJotforms() {
+    var frames = document.querySelectorAll('iframe[src*="jotform"]');
+    var src = state.lt || state.ft || {};
+    var n = 0;
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i];
+      var u;
+      try { u = new URL(f.src); } catch (e) { continue; }
+      if (!/(^|\.)jotform\.(com|co|eu|us)$/.test(u.hostname)) continue;
+      n++;
+      if (u.searchParams.get("sb_vid") === state.vid) continue; // already done
+      u.searchParams.set("sb_vid", state.vid);
+      for (var j = 0; j < PARAMS.length; j++) {
+        if (src[PARAMS[j]] && !u.searchParams.get(PARAMS[j])) u.searchParams.set(PARAMS[j], src[PARAMS[j]]);
+      }
+      if (src.landing) u.searchParams.set("landing_page", src.landing);
+      if (src.referrer) u.searchParams.set("referrer", src.referrer);
+      f.src = u.toString();
+    }
+    return n;
   }
 
   // ---------- listeners ----------
