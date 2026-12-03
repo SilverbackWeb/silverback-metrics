@@ -14,17 +14,24 @@ You'll need: the client's WordPress login, access to their Google Business Profi
 
 ## 2. Website (WordPress + Elementor)
 
-- [ ] Paste the snippet in the site header (Elementor → Custom Code → `<head>`, or WPCode "Header"):
+- [ ] Paste the snippet in the site header (Elementor → Custom Code → `<head>`, Code Snippets, WPCode "Header", or a GTM Custom HTML tag). Copy it from the client's Setup tab. Use this loader form, not a plain `<script src>` tag: SiteGround Optimizer's "Combine JavaScript" (and similar plugins) swallow a plain tag into their bundle, where it can't find its site key and silently does nothing.
 
   ```html
-  <script async src="https://metrics.silverbackweb.com/t.js" data-site="SITE_KEY"></script>
+  <script>
+  (function () {
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://silverbackmetrics.com/t.js?site=SITE_KEY';
+    document.head.appendChild(s);
+  })();
+  </script>
   ```
 
 - [ ] For **every** Elementor form (including popups):
   - [ ] Add a field, type **Hidden**. On its **Advanced** tab, set **ID** to `sb_data`.
   - [ ] **Actions After Submit → add Webhook.** Paste the webhook URL. Turn on **Advanced Data**.
   - [ ] Keep the **Email** action so the client still gets the normal notification.
-- [ ] No GHL or Jotform iframes. Replace them with Elementor forms.
+- [ ] Prefer Elementor forms. If the site keeps a **Jotform** embed: add the generic form webhook URL in Jotform (Settings → Integrations → WebHooks) and a Hidden field with unique name `sb_vid`. The snippet passes the visitor ID and UTMs into the Jotform iframe. GHL iframes can't be tracked yet.
 - [ ] Clear any cache plugin and CDN cache.
 
 ## 3. Google Analytics 4

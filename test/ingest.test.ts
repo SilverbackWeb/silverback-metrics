@@ -126,3 +126,38 @@ describe("attribution fallbacks", () => {
     expect(lead).toMatchObject({ visitorId: VID2, channel: "other_campaign", utmSource: "silverback", utmCampaign: "setup-check", status: "new" });
   });
 });
+
+describe("Jotform webhook", () => {
+  const post = async (fd: FormData) => {
+    const { POST } = await import("@/app/api/ingest/form/[siteKey]/route");
+    // Build the request the way Jotform sends it: multipart/form-data.
+    const req = new Request("https://metrics.test/api/ingest/form/gw7k2q?token=secret-token", { method: "POST", body: fd });
+    return POST(req, { params: Promise.resolve({ siteKey: "gw7k2q" }) });
+  };
+  const raw = (extra: object) => JSON.stringify({
+    slug: "submit/260186587514060", q3_name: { first: "Ann", last: "Lee" }, q4_email: "ann@example.com",
+    q5_phoneNumber: { full: "(314) 555-0100" }, q8_address: { addr_line1: "1 Main St", city: "Wentzville", state: "MO", postal: "63385" },
+    q6_typeA: "Finish our basement with a bar", ...extra,
+  });
+
+  it("reads Jotform answers and its own UTM fields", async () => {
+    const fd = new FormData();
+    fd.set("formID", "260186587514060"); fd.set("formTitle", "Contact Us"); fd.set("submissionID", "1");
+    fd.set("rawRequest", raw({ q9_utm_source: "google", q10_utm_medium: "cpc", q11_utm_campaign: "basements", q14_gclid: "GJ1", q15_landing_page: "https://basementsandbars.com/?gclid=GJ1" }));
+    const res = await post(fd);
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const [lead] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(lead).toMatchObject({ name: "Ann Lee", email: "ann@example.com", phone: "(314) 555-0100", message: "Finish our basement with a bar",
+      formName: "Contact Us", utmSource: "google", gclid: "GJ1", channel: "google_ads", visitorId: null, status: "new" });
+  });
+
+  it("uses the visitor ID the snippet passed in for full attribution", async () => {
+    const fd = new FormData();
+    fd.set("formTitle", "Contact Us");
+    fd.set("rawRequest", raw({ q17_sb_vid: VID }));
+    const { id } = await (await post(fd)).json();
+    const [lead] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(lead).toMatchObject({ visitorId: VID, channel: "google_ads", gclid: "G1" });
+  });
+});
