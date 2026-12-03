@@ -110,6 +110,7 @@ export function sheetRowsToLeads(csv: string[][], tz: string): { leads: Imported
   const [header, ...body] = csv;
   if (!header) return { leads: [], skipped: 0, missing: ["Lead ID", "Received At"] };
   const h = header.map((x) => x.trim());
+  if (h.includes("Submission ID") && h.includes("Submission Date")) return jotformRowsToLeads(h, body, tz);
   const missing = ["Lead ID", "Received At"].filter((c) => !h.includes(c));
   if (missing.length) return { leads: [], skipped: body.length, missing };
 
@@ -148,6 +149,70 @@ export function sheetRowsToLeads(csv: string[][], tz: string): { leads: Imported
       utmSource: lt?.utm_source, utmMedium: lt?.utm_medium, utmCampaign: lt?.utm_campaign, utmTerm: lt?.utm_term, utmContent: lt?.utm_content,
       landingPage: lt?.landing, referrer: lt?.referrer, gclid: lt?.gclid ?? ft?.gclid,
       firstTouch: ft, lastTouch: lt,
+      raw: r,
+    });
+  }
+  return { leads, skipped, missing: [] };
+}
+
+/** Emails of the Silverback team: their submissions are tests, imported as spam so they stay out of reports. */
+const TEST_EMAIL = /@silverbackweb\.com$/i;
+/** Vendor solicitations sent through contact forms (SEO, AI agents, financing, lead lists). */
+const SALES_PITCH = /\bunsubscribe\b|\bSEO\b|AI[- ](search|agent|employee|implementation)|show up more often in AI|preview of a new website|visibility in AI|dealer fees|claim it so leads|back general contractors|search visibility|organic traffic|ranking visibility/i;
+
+/**
+ * A Jotform "Form responses" export (Jotform → Tables → Download as CSV). Columns are the field labels, e.g.
+ * "Submission Date", "Name - First Name", "Email", "Phone Number", "Address - City", "utm_source", "gclid",
+ * "landing_page", "referrer", "Submission ID". Long-text answers become the message.
+ */
+function jotformRowsToLeads(h: string[], body: string[][], tz: string): { leads: ImportedLead[]; skipped: number; missing: string[] } {
+  const leads: ImportedLead[] = [];
+  let skipped = 0;
+  const KNOWN = /^(last update date|submission date|submission id|name - .*|phone.*|e-?mail|address - .*|utm_\w+|gclid|gbraid|wbraid|fbclid|msclkid|landing_page|referrer|ip|sb_vid|sb_data)$/i;
+  for (const cells of body) {
+    const r: Record<string, string> = {};
+    h.forEach((k, i) => { if (k && cells[i]?.trim()) r[k] = cells[i].trim(); });
+    const createdAt = parseSheetDate(r["Submission Date"], tz);
+    if (!r["Submission ID"] || !createdAt) { skipped++; continue; }
+
+    const get = (re: RegExp) => Object.entries(r).find(([k]) => re.test(k))?.[1];
+    const t: Touch = { ts: createdAt.toISOString() };
+    for (const k of PARAMS) { const v = get(new RegExp(`^${k}$`, "i")); if (v) t[k] = v; }
+    const landing = get(/^landing_page$/i), referrer = get(/^referrer$/i);
+    if (landing) {
+      t.landing = landing;
+      try { const u = new URL(landing); for (const k of PARAMS) { const v = u.searchParams.get(k); if (v && !t[k]) t[k] = v; } } catch { /* not a URL */ }
+    }
+    if (referrer && hostOf(referrer) !== hostOf(landing ?? "")) t.referrer = referrer;
+    const hasTouch = PARAMS.some((k) => t[k]) || !!t.referrer;
+    const lt = hasTouch || landing ? t : null;
+
+    const first = get(/^name - first/i), last = get(/^name - last/i);
+    const name = first && last && first.toLowerCase().endsWith(last.toLowerCase()) ? first : [first, last].filter(Boolean).join(" ") || get(/^(full )?name$/i) || null;
+    const email = get(/^e-?mail/i) ?? null;
+    const address = Object.entries(r).filter(([k, v]) => /^address - /i.test(k) && v !== "-").map(([, v]) => v).join(", ");
+    const answers = Object.entries(r).filter(([k]) => !KNOWN.test(k));
+    const projectText = answers.map(([k, v]) => answers.length > 1 ? `${k}: ${v}` : v).join("\n\n");
+
+    const spam = spamScore({ name: name ?? undefined, email: email ?? undefined, message: projectText, fields: [], attribution: hasTouch ? { v: 1, vid: "" } : null });
+    const reasons = spam.reasons.filter((x) => !x.startsWith("no tracking data"));
+    if (email && TEST_EMAIL.test(email)) reasons.push("Silverback test submission");
+    if (SALES_PITCH.test(projectText)) reasons.push("sales pitch");
+
+    leads.push({
+      externalId: `jotform:${r["Submission ID"]}`,
+      createdAt,
+      type: "form",
+      status: reasons.length >= 2 || (email && TEST_EMAIL.test(email)) || reasons.includes("sales pitch") ? "spam" : "new",
+      spamReasons: reasons.length ? reasons : null,
+      name, email, phone: get(/^phone/i) ?? null,
+      message: [projectText, address && `Address: ${address}`].filter(Boolean).join("\n\n") || null,
+      formName: "Jotform",
+      pageUrl: landing ?? null,
+      channel: classify(lt), firstChannel: lt ? classify(lt) : null,
+      utmSource: t.utm_source, utmMedium: t.utm_medium, utmCampaign: t.utm_campaign, utmTerm: t.utm_term, utmContent: t.utm_content,
+      landingPage: landing, referrer: t.referrer, gclid: t.gclid,
+      firstTouch: lt, lastTouch: lt,
       raw: r,
     });
   }

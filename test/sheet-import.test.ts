@@ -47,3 +47,26 @@ describe("sheet import", () => {
     expect(sheetRowsToLeads(parseCsv("Name,Email\nx,y"), "America/Chicago").missing).toEqual(["Lead ID", "Received At"]);
   });
 });
+
+describe("Jotform export", () => {
+  const csv = [
+    "Last Update Date,Submission Date,Name - First Name,Name - Last Name,Phone Number,Email,Address - Street Address,Address - Postal / Zip Code,Tell us about your project.,utm_source,utm_medium,gclid,landing_page,referrer,Submission ID",
+    ',11/26/2026 15:29:11,Erin,Watkins,(314) 737-1047,erin@example.com,402 Avalon Chase Dr,63026,"Finish the other half.",,,Cj0KCQ,,,111',
+    ',11/30/2026 0:08:02,Jen,Pitch,(949) 755-7782,jen@vendor.com,-,92618,"We built an AI agent for you. Unsubscribe: x",,,,https://site.com/contact-us/,,222',
+    ',5/21/2026 15:44:08,Michael,Satterfield,(636) 317-0814,mike@silverbackweb.com,,63304,TEST,gorilla,banana,,https://site.com/contact-us/,,333',
+    ',,No,Date,,x@example.com,,,,,,,,,444',
+  ].join("\n");
+
+  it("reads Jotform rows: gclid as Google Ads, pitches and Silverback tests as spam", () => {
+    const { leads, skipped, missing } = sheetRowsToLeads(parseCsv(csv), "America/Chicago");
+    expect(missing).toEqual([]);
+    expect(skipped).toBe(1);
+    expect(leads.map((l) => [l.externalId, l.status, l.channel])).toEqual([
+      ["jotform:111", "new", "google_ads"],
+      ["jotform:222", "spam", "direct"],
+      ["jotform:333", "spam", "other_campaign"],
+    ]);
+    expect(leads[0]).toMatchObject({ name: "Erin Watkins", phone: "(314) 737-1047", message: "Finish the other half.\n\nAddress: 402 Avalon Chase Dr, 63026", gclid: "Cj0KCQ" });
+    expect(leads[0].createdAt.toISOString()).toBe("2026-11-26T21:29:11.000Z");
+  });
+});

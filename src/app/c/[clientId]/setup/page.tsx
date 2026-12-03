@@ -265,13 +265,13 @@ export default async function Setup({ params, searchParams }: { params: Promise<
       </section>
 
       <section className="panel" id="import">
-        <div className="ph"><h2>Import past leads</h2><span>from the old Google Sheets lead tracker</span></div>
+        <div className="ph"><h2>Import past leads</h2><span>from the old Google Sheets lead tracker or a Jotform export</span></div>
         <p style={{ margin: 0, fontSize: 14 }}>In the client&apos;s lead sheet, open the <b>Leads</b> tab and choose File, Download, Comma-separated values (.csv). Upload that file here. Leads keep their original date and tracking (UTMs, landing page, referrer, gclid). Importing the same file again skips leads already brought in, and no lead emails are sent.</p>
         <form action={importSheet.bind(null, client.id)} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <input type="file" name="file" accept=".csv,text/csv" required />
           <SubmitButton className="btn" type="submit">Import leads</SubmitButton>
         </form>
-        {i === "bad" && <p className="notice">That file doesn&apos;t look like the Leads tab: it needs the &quot;Lead ID&quot; and &quot;Received At&quot; columns.</p>}
+        {i === "bad" && <p className="notice">That file doesn&apos;t look like the old tracker&apos;s Leads tab (needs &quot;Lead ID&quot; and &quot;Received At&quot;) or a Jotform export (needs &quot;Submission ID&quot; and &quot;Submission Date&quot;).</p>}
         {i && i !== "bad" && <p className="notice">Imported {imported} lead{imported === 1 ? "" : "s"}.{alreadyHad ? ` ${alreadyHad} were already here and were skipped.` : ""}{unreadable ? ` ${unreadable} rows had no ID or date and were skipped.` : ""}</p>}
       </section>
 
