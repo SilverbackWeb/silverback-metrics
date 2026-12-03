@@ -158,6 +158,10 @@
       if (!/(^|\.)jotform\.(com|co|eu|us)$/.test(u.hostname)) continue;
       n++;
       if (u.searchParams.get("sb_vid") === state.vid) continue; // already done
+      // Jotform's embed script can set the iframe URL again after we do; re-apply a few times, never loop.
+      var tries = +(f.getAttribute("data-sbm-tries") || 0);
+      if (tries >= 4) continue;
+      f.setAttribute("data-sbm-tries", String(tries + 1));
       u.searchParams.set("sb_vid", state.vid);
       for (var j = 0; j < PARAMS.length; j++) {
         if (src[PARAMS[j]] && !u.searchParams.get(PARAMS[j])) u.searchParams.set(PARAMS[j], src[PARAMS[j]]);
@@ -184,8 +188,11 @@
         if (pending) return;
         pending = true;
         setTimeout(function () { pending = false; fillForms(); }, 250);
-      }).observe(document.body, { childList: true, subtree: true });
+      }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     }
+    // Late-built embeds (Jotform) can replace their iframe URL after load; check again shortly.
+    setTimeout(fillForms, 1500);
+    setTimeout(fillForms, 4000);
   });
 
   // Fill again right before any submit (covers forms rendered late).
