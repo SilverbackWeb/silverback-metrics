@@ -5,21 +5,25 @@ import { leadsInMonth, resolveMonth } from "@/lib/queries";
 import { CHANNEL_ORDER, TRACKING_UPGRADE_LABEL, money, monthLabel } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
 import { ChannelTag, chLabel } from "@/components/ui";
+import { budgetOf, budgetUnder } from "@/lib/budget";
 
 const STATUSES = ["new", "qualified", "won", "lost", "spam"] as const;
+const BUDGET_LINE = 40_000; // "Hide budgets under $40k"
 
 export default async function Leads({ params, searchParams }: {
   params: Promise<{ clientId: string }>;
-  searchParams: Promise<{ m?: string; ch?: string; type?: string; status?: string; q?: string }>;
+  searchParams: Promise<{ m?: string; ch?: string; type?: string; status?: string; q?: string; budget?: string }>;
 }) {
   const { clientId } = await params;
   const sp = await searchParams;
   const { client, user } = await requireClient(clientId);
   const mo = resolveMonth(sp.m, client.timezone);
-  const all = await leadsInMonth(client.id, mo.ym, client.timezone);
+  const all = (await leadsInMonth(client.id, mo.ym, client.timezone)).map((l) => ({ ...l, budget: budgetOf(l.raw) }));
+  const budgets = [...new Set(all.map((l) => l.budget).filter((b): b is string => !!b))].sort();
+  const budgetOk = (b: string | null) => !sp.budget || (sp.budget === "hide_under" ? !budgetUnder(b, BUDGET_LINE) : b === sp.budget);
   const q = (sp.q ?? "").trim().toLowerCase();
   const rows = all.filter((l) =>
-    (!sp.ch || l.channel === sp.ch) && (!sp.type || l.type === sp.type) && (!sp.status || l.status === sp.status) &&
+    (!sp.ch || l.channel === sp.ch) && (!sp.type || l.type === sp.type) && (!sp.status || l.status === sp.status) && budgetOk(l.budget) &&
     (!q || [l.name, l.email, l.phone, l.utmCampaign, l.adsCampaignName, l.adsKeyword, l.utmTerm, l.message].join(" ").toLowerCase().includes(q)));
   const base = `/c/${client.id}`;
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric" });
@@ -34,15 +38,17 @@ export default async function Leads({ params, searchParams }: {
         <select name="ch" defaultValue={sp.ch ?? ""} aria-label="Source"><option value="">All sources</option>{channelsPresent.map((c) => <option key={c} value={c}>{chLabel(c)}</option>)}</select>
         <select name="type" defaultValue={sp.type ?? ""} aria-label="Lead type"><option value="">Calls and forms</option><option value="call">Calls</option><option value="form">Forms</option></select>
         <select name="status" defaultValue={sp.status ?? ""} aria-label="Status"><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>
+        {budgets.length > 0 && <select name="budget" defaultValue={sp.budget ?? ""} aria-label="Budget"><option value="">Any budget</option>
+          <option value="hide_under">Hide budgets under ${BUDGET_LINE / 1000}k</option>{budgets.map((b) => <option key={b} value={b}>Budget: {b}</option>)}</select>}
         <input type="search" name="q" defaultValue={sp.q ?? ""} placeholder="Search name, campaign, keyword" aria-label="Search leads" />
         <SubmitButton className="btn ghost" type="submit">Filter</SubmitButton>
       </form>
       <section className="panel">
         <div className="ph"><h2>{rows.length} lead{rows.length === 1 ? "" : "s"}</h2><span>newest first</span></div>
         <div className="tbl"><table>
-          <thead><tr><th>Lead</th><th>Source</th><th className="hide-s">Campaign / keyword</th><th>Status</th><th className="n hide-s">Value</th><th className="n">When</th></tr></thead>
+          <thead><tr><th>Lead</th><th>Source</th><th className="hide-s">Campaign / keyword</th>{budgets.length > 0 && <th className="hide-s">Budget</th>}<th>Status</th><th className="n hide-s">Value</th><th className="n">When</th></tr></thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={6} className="empty">{all.length ? "No leads match these filters." : `No leads in ${monthLabel(mo.ym)} yet.`}</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={budgets.length > 0 ? 7 : 6} className="empty">{all.length ? "No leads match these filters." : `No leads in ${monthLabel(mo.ym)} yet.`}</td></tr>}
             {rows.map((l) => {
               const href = `${base}/leads/${l.id}`;
               const camp = l.adsCampaignName ?? l.utmCampaign;
@@ -53,6 +59,7 @@ export default async function Leads({ params, searchParams }: {
                     <span>{l.type === "call" ? `Call${l.callDurationSec ? ` · ${Math.floor(l.callDurationSec / 60)}m ${l.callDurationSec % 60}s` : ""}` : `Form${l.formName ? ` · ${l.formName}` : ""}`}</span></Link></td>
                   <td><ChannelTag channel={l.channel} /></td>
                   <td className="hide-s who"><b style={{ fontWeight: 500 }}>{camp ?? "—"}</b><span>{kw ?? ""}</span></td>
+                  {budgets.length > 0 && <td className="hide-s">{l.budget ?? "—"}</td>}
                   <td><span className={`st ${l.status}`}>{l.status}</span></td>
                   <td className="n hide-s">{l.status === "spam" ? "—" : money(l.status === "won" ? l.saleCents ?? l.valueCents : l.valueCents)}</td>
                   <td className="n who"><b style={{ fontWeight: 500 }}>{fmt.format(l.createdAt)}</b><span>{tm.format(l.createdAt)}</span></td>

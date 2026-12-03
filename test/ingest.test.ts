@@ -173,3 +173,63 @@ describe("phone clicks", () => {
     expect(rows).toEqual([{ channel: "google_ads", clicks: 1 }]);
   });
 });
+
+describe("Google Ads lead form webhook", () => {
+  const post = async (body: object, qs = "") => {
+    const { POST } = await import("@/app/api/ingest/google-ads-lead/[siteKey]/route");
+    return POST(new Request(`https://metrics.test/api/ingest/google-ads-lead/gw7k2q${qs}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+      { params: Promise.resolve({ siteKey: "gw7k2q" }) });
+  };
+  const lead = (extra: object = {}) => ({
+    lead_id: "LEAD-123", api_version: "1.0", form_id: 987654321, campaign_id: 555, adgroup_id: 0, creative_id: 0,
+    gcl_id: "GADS1", google_key: "secret-token", lead_submit_time: "2026-12-03T15:00:00Z",
+    user_column_data: [
+      { column_name: "Full Name", string_value: "Pat Smith", column_id: "FULL_NAME" },
+      { column_name: "User Email", string_value: "pat@example.com", column_id: "EMAIL" },
+      { column_name: "User Phone", string_value: "+13145550123", column_id: "PHONE_NUMBER" },
+      { string_value: "63385", column_id: "POSTAL_CODE" },
+      { column_name: "What do you need help with?", string_value: "Panel upgrade", column_id: "SERVICE" },
+    ],
+    ...extra,
+  });
+
+  it("rejects a wrong key", async () => {
+    expect((await post(lead({ google_key: "nope" }))).status).toBe(401);
+  });
+
+  it("saves the lead on Google Ads with the campaign, and ignores a repeat delivery", async () => {
+    await holder.db!.insert(schema.adsDaily).values({ clientId: site.clientId, day: "2026-12-01", campaignId: "555", campaignName: "Electrical - Search" });
+    const res = await post(lead());
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const [l] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(l).toMatchObject({ type: "form", source: "google_ads_lead_form", channel: "google_ads", status: "new", name: "Pat Smith", email: "pat@example.com",
+      phone: "+13145550123", gclid: "GADS1", adsCampaignId: "555", adsCampaignName: "Electrical - Search", externalId: "LEAD-123", valueCents: 15000,
+      message: "Zip code: 63385\nWhat do you need help with?: Panel upgrade", formName: "Google Ads lead" });
+    expect(l.createdAt.toISOString()).toBe("2026-12-03T15:00:00.000Z");
+    expect((l.raw as { formId: string; adGroupId: string | null }).formId).toBe("987654321");
+    expect((l.raw as { adGroupId: string | null }).adGroupId).toBeNull();
+
+    const again = await (await post(lead())).json();
+    expect(again).toMatchObject({ ok: true, duplicate: true });
+  });
+
+  it("saves Google's test data as a spam test lead each time, accepting the URL token when the key is Google's sample", async () => {
+    const test = lead({ lead_id: "SAMPLE", google_key: "testkey", is_test: true, campaign_id: 123456 });
+    const a = await (await post(test, "?token=secret-token")).json();
+    const b = await (await post(test, "?token=secret-token")).json();
+    expect(a.id).toBeTruthy(); expect(b.id).toBeTruthy(); expect(a.id).not.toBe(b.id);
+    const [l] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, a.id));
+    expect(l).toMatchObject({ status: "spam", spamReasons: ["Google Ads test lead"], valueCents: null, adsCampaignName: "Campaign 123456" });
+  });
+
+  it("reads first and last name and a capitalized Google_key", async () => {
+    const { google_key: _k, ...rest } = lead({ lead_id: "LEAD-456", user_column_data: [
+      { string_value: "Ann", column_id: "FIRST_NAME" }, { string_value: "Lee", column_id: "LAST_NAME" }, { string_value: "ann@x.com", column_id: "EMAIL" },
+    ] });
+    const res = await post({ ...rest, Google_key: "secret-token" });
+    expect(res.status).toBe(200);
+    const [l] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, (await res.json()).id));
+    expect(l).toMatchObject({ name: "Ann Lee", email: "ann@x.com", message: null });
+  });
+});

@@ -18,7 +18,7 @@ export async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> 
   throw last;
 }
 
-export async function respondWithin(ms: number, work: Promise<Response>): Promise<Response> {
+export async function respondWithin(ms: number, work: Promise<Response>, queuedStatus = 202): Promise<Response> {
   const guarded = work.catch((e) => {
     console.error("webhook failed", e);
     return Response.json({ ok: false, error: "server error" }, { status: 500 });
@@ -27,6 +27,6 @@ export async function respondWithin(ms: number, work: Promise<Response>): Promis
   try { waitUntil = getCloudflareContext().ctx.waitUntil.bind(getCloudflareContext().ctx); } catch { /* not on Workers (tests, local dev) */ }
   if (!waitUntil) return guarded;
   waitUntil(guarded);
-  const timer = new Promise<Response>((r) => setTimeout(() => r(Response.json({ ok: true, queued: true }, { status: 202 })), ms));
+  const timer = new Promise<Response>((r) => setTimeout(() => r(Response.json({ ok: true, queued: true }, { status: queuedStatus })), ms));
   return Promise.race([guarded, timer]);
 }
