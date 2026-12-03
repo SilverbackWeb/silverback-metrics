@@ -230,6 +230,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
         const hook = `${base}/api/ingest/elementor/${s.siteKey}?token=${s.ingestToken}`;
         const callHook = `${base}/api/ingest/callrail/${s.siteKey}?token=${s.ingestToken}`;
         const formHook = `${base}/api/ingest/form/${s.siteKey}?token=${s.ingestToken}`;
+        const adsLeadHook = `${base}/api/ingest/google-ads-lead/${s.siteKey}?token=${s.ingestToken}`;
         return (
           <div className="cols" key={s.id}>
             <section className="panel"><div className="ph"><h2>Verify · {s.domain}</h2><span>{checks.filter((c) => c.status === "good").length} of {checks.length} passing</span></div>
@@ -248,6 +249,10 @@ export default async function Setup({ params, searchParams }: { params: Promise<
               <pre className="snip">{formHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>6. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
               <pre className="snip">{formHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>7. If the client runs <b>Google Ads lead forms</b>: in Google Ads go to <b>Assets → Lead form</b>, open the form, then <b>Lead delivery → Webhook integration</b>. Paste this as the <b>Webhook URL</b>:</p>
+              <pre className="snip">{adsLeadHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>and this as the <b>Key</b>, then click <b>Send test data</b>. The test shows up under Leads marked spam (&quot;Google Ads test lead&quot;) and is never emailed to the client:</p>
+              <pre className="snip">{s.ingestToken}</pre>
               <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Keep these webhook URLs private: they let anyone post leads to this client.</p>
             </section>
           </div>

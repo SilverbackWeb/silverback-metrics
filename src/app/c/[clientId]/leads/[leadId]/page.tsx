@@ -40,14 +40,14 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
                 <div><b>{s.title}</b><span>{[s.at ? when.format(s.at) : null, s.detail].filter(Boolean).join(" · ")}</span></div></li>
             ))}</ol>
             {!lead.firstTouch && !lead.lastTouch && lead.type !== "call" && <p className="vsub" style={{ margin: 0 }}>No tracking data came with this lead. Check that the form has the hidden sb_data field.</p>}
-            {(lead.adsCampaignName || lead.adsKeyword) && <dl className="kv"><dt>Campaign</dt><dd>{lead.adsCampaignName}</dd><dt>Keyword</dt><dd>{lead.adsKeyword}</dd></dl>}
+            {(lead.adsCampaignName || lead.adsKeyword) && <dl className="kv">{lead.adsCampaignName && <><dt>Campaign</dt><dd>{lead.adsCampaignName}</dd></>}{lead.adsKeyword && <><dt>Keyword</dt><dd>{lead.adsKeyword}</dd></>}</dl>}
           </section>
           <section className="panel">
             <p className="sect">Contact</p>
             <dl className="kv">
               {lead.phone && <><dt>Phone</dt><dd>{lead.phone}</dd></>}
               {lead.email && <><dt>Email</dt><dd>{lead.email}</dd></>}
-              {lead.message && <><dt>Message</dt><dd>{lead.message}</dd></>}
+              {lead.message && <><dt>Message</dt><dd style={{ whiteSpace: "pre-wrap" }}>{lead.message}</dd></>}
               {lead.pageUrl && <><dt>Form page</dt><dd>{lead.pageUrl}</dd></>}
               {lead.type === "call" && callInfo?.callrailSource && <><dt>CallRail source</dt><dd>{callInfo.callrailSource}{callInfo.keyword ? ` · ${callInfo.keyword}` : ""}</dd></>}
               {lead.type === "call" && callInfo?.trackingNumber && <><dt>Number they called</dt><dd>{callInfo.trackingNumber}</dd></>}
