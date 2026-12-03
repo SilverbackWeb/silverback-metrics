@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireClient } from "@/lib/access";
-import { channelCostsInMonth, leadsInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { channelCostsInMonth, leadsInMonth, phoneClicksInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { PhoneClicks } from "@/components/PhoneClicks";
 import { byWeek, channelRoi, estimateOrganic, money, monthLabel, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
 import { SearchProof, UnattributedNote } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
@@ -11,10 +12,10 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
   const mo = resolveMonth((await searchParams).m, tz);
-  const [leads, prevLeads, costs, prevCosts, visits, search] = await Promise.all([
+  const [leads, prevLeads, costs, prevCosts, visits, search, phoneClicks] = await Promise.all([
     leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
     channelCostsInMonth(client.id, mo.ym, tz, user.isAgency), channelCostsInMonth(client.id, mo.prev, tz, user.isAgency),
-    visitsInMonth(client.id, mo.ym, tz), searchByMonth(client.id),
+    visitsInMonth(client.id, mo.ym, tz), searchByMonth(client.id), phoneClicksInMonth(client.id, mo.ym, tz),
   ]);
   const sessions = visits.reduce((a, v) => a + v.sessions, 0);
   const s = summarize(leads), p = summarize(prevLeads);
@@ -76,6 +77,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
         </section>
         <UnattributedNote count={unattributed} estimate={estimateOrganic(unattributed, visits)} ym={mo.ym} base={base} />
       </>)}
+      <PhoneClicks rows={phoneClicks} />
       <SearchProof rows={search} ym={mo.ym} />
       {sessions > 0 && (
         <section className="panel"><div className="ph"><h2>Website visits</h2><span>from Google Analytics · {sessions.toLocaleString("en-US")} visits, {s.leads ? `1 lead per ${Math.round(sessions / s.leads).toLocaleString("en-US")} visits` : "no leads yet"}</span></div>

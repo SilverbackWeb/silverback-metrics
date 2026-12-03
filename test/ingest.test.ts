@@ -161,3 +161,15 @@ describe("Jotform webhook", () => {
     expect(lead).toMatchObject({ visitorId: VID, channel: "google_ads", gclid: "G1" });
   });
 });
+
+describe("phone clicks", () => {
+  it("counts a visitor's taps once a day, by their latest source", async () => {
+    const { POST } = await import("@/app/api/collect/route");
+    await POST(beacon({ k: "gw7k2q", type: "tel_click", vid: VID, data: { number: "3145550100" } }));
+    await POST(beacon({ k: "gw7k2q", type: "tel_click", vid: VID, data: { number: "3145550100" } }));
+    const { phoneClicksInMonth } = await import("@/lib/queries");
+    const { currentMonth } = await import("@/lib/reports");
+    const rows = await phoneClicksInMonth(site.clientId, currentMonth("America/Chicago"), "America/Chicago");
+    expect(rows).toEqual([{ channel: "google_ads", clicks: 1 }]);
+  });
+});

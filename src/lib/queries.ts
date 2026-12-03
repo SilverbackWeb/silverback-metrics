@@ -83,3 +83,21 @@ export async function searchByMonth(clientId: string, months = 13) {
   }).from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, clientId), gte(schema.gscDaily.day, since.toISOString().slice(0, 10))))
     .groupBy(sql`1`).orderBy(sql`1`);
 }
+
+/**
+ * Taps on a phone link on the website in a month, by the visitor's latest source. Repeat taps by the same
+ * visitor on the same day count once. A tap is not a call (CallRail records real calls), so these are never
+ * counted as leads.
+ */
+export async function phoneClicksInMonth(clientId: string, ym: string, tz: string) {
+  const { start, end } = monthRange(ym, tz);
+  const rows = await db.execute<{ channel: string | null; clicks: number }>(sql`
+    select t.channel, count(distinct (e.visitor_id::text || ':' || (e.ts at time zone ${tz})::date::text))::int as clicks
+    from ${schema.events} e
+    join ${schema.sites} s on s.id = e.site_id
+    left join ${schema.visitors} v on v.id = e.visitor_id
+    left join ${schema.touches} t on t.id = v.last_touch_id
+    where s.client_id = ${clientId} and e.type = 'tel_click' and e.ts >= ${start} and e.ts < ${end}
+    group by 1 order by 2 desc`);
+  return rows.rows.map((r) => ({ channel: r.channel ?? "direct", clicks: Number(r.clicks) }));
+}
