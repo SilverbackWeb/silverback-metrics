@@ -2,6 +2,7 @@
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { connection, ga4Report, gaql, gsc } from "./google";
+import { aiAssistant, aiSourcePattern } from "./ai-sources";
 
 const DAY = 864e5;
 /** First sync of a GA4 or Search Console integration pulls this much history (Search Console keeps 16 months). */
@@ -89,8 +90,49 @@ async function syncGsc(clientId: string, site: string, history = false) {
     gsc(`sites/${enc}/searchAnalytics/query`, { startDate: s28, endDate: iso(end), dimensions: [dim], rowLimit: 25 })));
   const top = [...((q.rows ?? []) as Row[]).map((r) => ({ kind: "query", r })), ...((p.rows ?? []) as Row[]).map((r) => ({ kind: "page", r }))]
     .map(({ kind, r }) => ({ clientId, kind, key: String(r.keys[0]).slice(0, 500), clicks: Math.round(r.clicks), impressions: Math.round(r.impressions), position: r.position ?? null }));
+  // Question-style and long searches: the kind AI Overviews and AI assistants answer. Search Console's API doesn't
+  // separate AI Overview or AI Mode traffic, so these are the closest signal it gives.
+  const qs = await gsc(`sites/${enc}/searchAnalytics/query`, { startDate: s28, endDate: iso(end), dimensions: ["query"], rowLimit: 25,
+    dimensionFilterGroups: [{ filters: [{ dimension: "query", operator: "includingRegex", expression: QUESTION_PATTERN }] }] });
+  for (const r of (qs.rows ?? []) as Row[]) top.push({ clientId, kind: "question", key: String(r.keys[0]).slice(0, 500), clicks: Math.round(r.clicks), impressions: Math.round(r.impressions), position: r.position ?? null });
   await db.delete(schema.gscTop).where(eq(schema.gscTop.clientId, clientId));
   if (top.length) await db.insert(schema.gscTop).values(top).onConflictDoNothing();
+}
+
+/** RE2: starts with a question word, contains "?", or is 6+ words long. */
+export const QUESTION_PATTERN = "^(who|what|when|where|why|how|which|is|are|can|could|do|does|did|should|will|would)\\s|\\?|^(\\S+\\s+){5,}\\S+";
+
+/** GA4 rows (date, sessionSource, landingPage) from AI assistants -> ga4_ai_daily rows, merged per assistant. */
+export function ga4AiRows(clientId: string, report: Row) {
+  const out = new Map<string, { clientId: string; day: string; assistant: string; landingPage: string; sessions: number; engagedSessions: number; keyEvents: number }>();
+  for (const r of (report.rows ?? []) as Row[]) {
+    const d = String(r.dimensionValues?.[0]?.value ?? "");
+    const assistant = aiAssistant(String(r.dimensionValues?.[1]?.value ?? ""));
+    if (!assistant || !/^\d{8}$/.test(d)) continue;
+    const day = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+    const page = String(r.dimensionValues?.[2]?.value ?? "").replace(/^\(not set\)$/, "").slice(0, 500);
+    const m = (i: number) => Number(r.metricValues?.[i]?.value ?? 0);
+    const k = `${day}|${assistant}|${page}`;
+    const cur = out.get(k) ?? { clientId, day, assistant, landingPage: page, sessions: 0, engagedSessions: 0, keyEvents: 0 };
+    cur.sessions += Math.round(m(0)); cur.engagedSessions += Math.round(m(1)); cur.keyEvents += m(2);
+    out.set(k, cur);
+  }
+  return [...out.values()];
+}
+
+async function syncGa4Ai(clientId: string, propertyId: string, history = false) {
+  const report = await ga4Report(propertyId, {
+    dateRanges: [{ startDate: history ? `${HISTORY_DAYS}daysAgo` : "35daysAgo", endDate: "yesterday" }],
+    dimensions: [{ name: "date" }, { name: "sessionSource" }, { name: "landingPage" }],
+    metrics: [{ name: "sessions" }, { name: "engagedSessions" }, { name: "keyEvents" }],
+    dimensionFilter: { filter: { fieldName: "sessionSource", stringFilter: { matchType: "PARTIAL_REGEXP", value: aiSourcePattern(), caseSensitive: false } } },
+    limit: 25000,
+  });
+  const rows = ga4AiRows(clientId, report);
+  for (let k = 0; k < rows.length; k += 500) await db.insert(schema.ga4AiDaily).values(rows.slice(k, k + 500)).onConflictDoUpdate({
+    target: [schema.ga4AiDaily.clientId, schema.ga4AiDaily.day, schema.ga4AiDaily.assistant, schema.ga4AiDaily.landingPage],
+    set: { sessions: sql`excluded.sessions`, engagedSessions: sql`excluded.engaged_sessions`, keyEvents: sql`excluded.key_events` },
+  });
 }
 
 /** GA4 runReport rows (date, sessionDefaultChannelGroup) -> ga4_daily rows. */
@@ -136,9 +178,10 @@ export async function syncClient(clientId: string) {
       else {
         // The first sync pulls about 16 months of history, so past months' reports have search and visit data too.
         const history = !i.config?.historyLoaded;
-        if (i.kind === "ga4") await syncGa4(client.id, i.externalId, history);
+        const aiHistory = !i.config?.aiHistoryLoaded; // AI referrals were added later: their first sync pulls history too
+        if (i.kind === "ga4") { await syncGa4(client.id, i.externalId, history); await syncGa4Ai(client.id, i.externalId, aiHistory); }
         else await syncGsc(client.id, i.externalId, history);
-        if (history) await db.update(schema.integrations).set({ config: { ...i.config, historyLoaded: true } }).where(eq(schema.integrations.id, i.id));
+        if (history || (i.kind === "ga4" && aiHistory)) await db.update(schema.integrations).set({ config: { ...i.config, historyLoaded: true, ...(i.kind === "ga4" ? { aiHistoryLoaded: true } : {}) } }).where(eq(schema.integrations.id, i.id));
       }
       await db.update(schema.integrations).set({ lastSyncAt: new Date(), lastSyncError: null }).where(eq(schema.integrations.id, i.id));
     } catch (e) {

@@ -64,6 +64,13 @@
       "when": 1796230656307,
       "tag": "0008_password_resets",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796674512531,
+      "tag": "0009_ai_visibility",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
 import { channelCostsInMonth, leadsInMonth, phoneClicksInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
 import { PhoneClicks } from "@/components/PhoneClicks";
+import { AiVisibility, loadAiVisibility } from "@/components/AiVisibility";
 import { TRACKING_UPGRADE_LABEL, channelRoi, estimateOrganic, money, monthLabel, monthRange, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
 import { SearchProof, UnattributedNote } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
@@ -47,6 +48,7 @@ export default async function Report({ params, searchParams }: { params: Promise
     phoneClicksInMonth(client.id, mo.ym, tz),
   ]);
   const s = summarize(leads), p = summarize(prevLeads);
+  const ai = await loadAiVisibility(client, mo.ym, leads);
   const roi = channelRoi(leads, costs.cost), prevRoi = channelRoi(prevLeads, prevCosts.cost);
   const hasCost = roi.total.costCents > 0;
   const sessions = visits.reduce((a, v) => a + v.sessions, 0);
@@ -105,6 +107,7 @@ export default async function Report({ params, searchParams }: { params: Promise
         <UnattributedNote count={unattributed} estimate={estimateOrganic(unattributed, visits)} ym={mo.ym} />
         <PhoneClicks rows={phoneClicks} />
         <SearchProof rows={search} ym={mo.ym} />
+        <AiVisibility data={ai} />
 
         <div className="cols even">
           {campaigns.length > 0 && (
