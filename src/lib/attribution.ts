@@ -3,6 +3,8 @@
  * See docs/PLAN.md section 8.
  */
 
+import { aiAssistant } from "./ai-sources";
+
 export type Touch = {
   ts?: string;
   landing?: string;
@@ -29,6 +31,7 @@ export type Channel =
   | "email"
   | "other_campaign"
   | "organic_search"
+  | "ai_assistant"
   | "organic_social"
   | "referral"
   | "direct"
@@ -44,6 +47,7 @@ export const CHANNEL_LABELS: Record<Channel, string> = {
   email: "Email",
   other_campaign: "Other Campaign",
   organic_search: "Organic Search",
+  ai_assistant: "AI Assistants",
   organic_social: "Organic Social",
   referral: "Referral",
   direct: "Direct",
@@ -78,10 +82,13 @@ export function classify(t: Touch | null | undefined): Channel {
   if (["paid_social", "paidsocial", "cpm", "paid-social"].includes(medium)) return "paid_social";
   if (t.msclkid) return "microsoft_ads";
   if (medium === "email" || medium === "newsletter") return "email";
+  // ChatGPT tags its links utm_source=chatgpt.com; Perplexity, Gemini, Copilot and Claude leave a referrer.
+  if (aiAssistant(source)) return "ai_assistant";
   if (source || medium || campaign) return "other_campaign";
 
   const host = refHost(t.referrer);
   if (host) {
+    if (aiAssistant(host)) return "ai_assistant"; // before search: gemini.google.com is not Google search
     if (SEARCH_HOSTS.test(host)) return "organic_search";
     if (SOCIAL_HOSTS.test(host)) return "organic_social";
     return "referral";
@@ -97,7 +104,7 @@ export function sourceMedium(t: Touch | null | undefined): string {
   const host = refHost(t.referrer);
   if (host) {
     const ch = classify(t);
-    return `${host} / ${ch === "organic_search" ? "organic" : ch === "organic_social" ? "social" : "referral"}`;
+    return `${host} / ${ch === "organic_search" ? "organic" : ch === "organic_social" ? "social" : ch === "ai_assistant" ? "ai" : "referral"}`;
   }
   return "(direct) / (none)";
 }

@@ -84,7 +84,31 @@ export const ORGANIC_DEPTH = 30;
 export const MAPS_DEPTH = 20;
 
 export function organicTask(keyword: string, location: string) {
-  return { keyword, location_name: location, language_code: "en", device: "desktop", depth: ORGANIC_DEPTH };
+  // load_async_ai_overview: also fetch AI Overviews Google builds on demand, so "shown / cited" is accurate.
+  return { keyword, location_name: location, language_code: "en", device: "desktop", depth: ORGANIC_DEPTH, load_async_ai_overview: true };
+}
+
+export type AiOverviewHit = { shown: boolean; cited: boolean; citedUrl: string | null; sources: string[] };
+
+/**
+ * Google's AI Overview in an organic results page: was one shown, did it cite the client's site, and which
+ * sites it cited (in order). References sit on the item and, for some layouts, on its sub-elements.
+ */
+export function findAiOverview(result: Json, domain: string): AiOverviewHit {
+  const mine = cleanDomain(domain);
+  const ov = (result.items ?? []).find((it: Json) => it?.type === "ai_overview");
+  if (!ov) return { shown: false, cited: false, citedUrl: null, sources: [] };
+  const refs: Json[] = [...(ov.references ?? []), ...((ov.items ?? []) as Json[]).flatMap((el) => el?.references ?? [])];
+  const sources: string[] = [];
+  let citedUrl: string | null = null;
+  for (const r of refs) {
+    const d = r?.domain ?? r?.url;
+    if (!d) continue;
+    const host = cleanDomain(String(d));
+    if (!sources.includes(host)) sources.push(host);
+    if (!citedUrl && sameSite(host, mine)) citedUrl = r.url ? String(r.url).replace(/#:~:text=.*$/, "") : host;
+  }
+  return { shown: true, cited: citedUrl !== null, citedUrl, sources: sources.slice(0, 10) };
 }
 export function mapsTask(keyword: string, location: string) {
   return { keyword, location_name: location, language_code: "en", depth: MAPS_DEPTH };

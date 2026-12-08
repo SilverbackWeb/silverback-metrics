@@ -15,6 +15,9 @@ import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
 import { ago, verifyChecks } from "@/lib/verify";
 import { IMPORT_SOURCE, parseCsv, sheetRowsToLeads } from "@/lib/sheet-import";
 import { CHANNEL_ORDER, costsForMonth, currentMonth, money, monthLabel } from "@/lib/reports";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { AI_CHECK_EVERY_DAYS, MAX_AI_COMPETITORS, MAX_AI_PROMPTS, parseCompetitors, parsePrompts, runAiCheck, suggestPrompts } from "@/lib/ai-visibility";
+import { hasDataForSeo } from "@/lib/dataforseo";
 
 const FLASH = "sbm_flash";
 
@@ -156,10 +159,43 @@ async function syncGoogleNow(clientId: string) {
   redirect(`/c/${clientId}/setup?g=synced#google`);
 }
 
+async function saveAi(clientId: string, form: FormData) {
+  "use server";
+  const { client, user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  const prompts = parsePrompts(String(form.get("prompts") ?? ""));
+  const competitors = parseCompetitors(String(form.get("competitors") ?? ""));
+  const existing = await db.select().from(schema.aiPrompts).where(eq(schema.aiPrompts.clientId, client.id));
+  const gone = existing.filter((p) => !prompts.includes(p.prompt)).map((p) => p.id);
+  const added = prompts.filter((p) => !existing.some((e) => e.prompt === p));
+  if (gone.length) await db.delete(schema.aiPrompts).where(and(eq(schema.aiPrompts.clientId, client.id), inArray(schema.aiPrompts.id, gone)));
+  if (added.length) await db.insert(schema.aiPrompts).values(added.map((prompt) => ({ clientId: client.id, prompt }))).onConflictDoNothing();
+  // New prompts or competitors: check again tonight instead of waiting for the month to come round.
+  const changed = added.length > 0 || JSON.stringify(competitors) !== JSON.stringify(client.aiCompetitors);
+  await db.update(schema.clients).set({ aiCompetitors: competitors, ...(changed && prompts.length ? { aiCheckedAt: null } : {}) }).where(eq(schema.clients.id, client.id));
+  redirect(`/c/${clientId}/setup?ai=saved#ai`);
+}
 
-export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string; c?: string; i?: string }> }) {
+async function checkAiNow(clientId: string) {
+  "use server";
+  const { client, user } = await requireClient(clientId);
+  if (!user.isAgency) notFound();
+  // Each run asks every prompt on three AI assistants (a few cents each), so at most once an hour.
+  if (client.aiCheckedAt && Date.now() - client.aiCheckedAt.getTime() < 3600e3) redirect(`/c/${clientId}/setup?ai=wait#ai`);
+  await db.update(schema.clients).set({ aiCheckedAt: new Date(), aiCheckError: null }).where(eq(schema.clients.id, client.id));
+  const run = runAiCheck(client.id).catch(async (x) => {
+    await db.update(schema.clients).set({ aiCheckError: (x as Error).message.slice(0, 300) }).where(eq(schema.clients.id, client.id));
+  });
+  // The answers take up to a minute or two: finish in the background on Workers, inline elsewhere (tests, dev).
+  let bg = false;
+  try { getCloudflareContext().ctx.waitUntil(run); bg = true; } catch { /* not on Workers */ }
+  if (!bg) await run;
+  redirect(`/c/${clientId}/setup?ai=started#ai`);
+}
+
+export default async function Setup({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ e?: string; g?: string; google?: string; a?: string; c?: string; i?: string; ai?: string }> }) {
   const { clientId } = await params;
-  const { e, g, google, a, c, i } = await searchParams;
+  const { e, g, google, a, c, i, ai } = await searchParams;
   const [imported, alreadyHad, unreadable] = (i ?? "").split("-").map(Number);
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
@@ -220,6 +256,14 @@ export default async function Setup({ params, searchParams }: { params: Promise<
   const costs = await db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, client.id))
     .orderBy(schema.channelCosts.channel, desc(schema.channelCosts.fromMonth));
   const thisMonth = currentMonth(client.timezone);
+  const [aiPromptRows, rankKws, [aiLast]] = await Promise.all([
+    db.select().from(schema.aiPrompts).where(eq(schema.aiPrompts.clientId, client.id)).orderBy(schema.aiPrompts.createdAt),
+    db.select({ keyword: schema.rankKeywords.keyword }).from(schema.rankKeywords).where(eq(schema.rankKeywords.clientId, client.id)),
+    db.select({ day: sql<string | null>`max(${schema.aiAnswers.day})::text`, n: sql<number>`count(*)::int`, named: sql<number>`count(*) filter (where ${schema.aiAnswers.mentioned})::int` })
+      .from(schema.aiAnswers).where(and(eq(schema.aiAnswers.clientId, client.id), sql`${schema.aiAnswers.day} = (select max(day) from ai_answers where client_id = ${client.id})`)),
+  ]);
+  const aiSuggest = suggestPrompts(rankKws.map((k) => k.keyword), client.rankLocations);
+  const fmtWhen = (d: Date) => new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d);
   const activeNow = costsForMonth(costs, thisMonth);
 
   return (
@@ -309,6 +353,29 @@ export default async function Setup({ params, searchParams }: { params: Promise<
         </form>
         {c === "saved" && <p className="notice">Saved.</p>}
         {c === "bad" && <p className="err">Pick a channel, a starting month and a dollar amount.</p>}
+      </section>
+
+      <section className="panel" id="ai">
+        <div className="ph"><h2>AI visibility</h2><span>{!hasDataForSeo() ? "DataForSEO is not connected" : aiLast?.day ? `last asked ${aiLast.day}: named in ${aiLast.named} of ${aiLast.n} answers` : aiPromptRows.length ? "first check runs tonight" : "add prompts to start"}</span></div>
+        <p style={{ margin: 0, fontSize: 14 }}>
+          Questions a customer might ask an AI assistant. Each month, every question is asked on ChatGPT, Gemini and Perplexity (with web search on), and Overview and the monthly report show whether {client.name} was named, linked, and how often compared with the competitors below.
+          Up to {MAX_AI_PROMPTS} questions and {MAX_AI_COMPETITORS} competitors; each answer costs DataForSEO a few cents, so a full check is usually well under $1. Put the town in the question, e.g. &quot;best electrician in Kirkwood, MO&quot;.
+          Google AI Overviews are checked automatically with the weekly rankings for the tracked keywords on the SEO tab.
+        </p>
+        <form action={saveAi.bind(null, client.id)} style={{ display: "grid", gap: 10 }}>
+          <label className="vsub" style={{ margin: 0 }}>Questions, one per line
+            <textarea name="prompts" rows={5} defaultValue={aiPromptRows.map((p) => p.prompt).join("\n")} placeholder={aiSuggest.length ? aiSuggest.join("\n") : "Who is the best electrician in Kirkwood, MO? Recommend a few companies."} /></label>
+          <label className="vsub" style={{ margin: 0 }}>Competitors, one per line as Name | website
+            <textarea name="competitors" rows={3} defaultValue={client.aiCompetitors.map((c) => (c.domain ? `${c.name} | ${c.domain}` : c.name)).join("\n")} placeholder={"Acme Electric | acmeelectric.com\nBright Spark Electrical | brightspark.com"} /></label>
+          <div className="filters"><SubmitButton className="btn" type="submit">Save</SubmitButton>
+            {aiPromptRows.length > 0 && hasDataForSeo() && <SubmitButton className="btn ghost" type="submit" formAction={checkAiNow.bind(null, client.id)}>Ask the AI assistants now</SubmitButton>}
+            <span className="vsub" style={{ margin: 0 }}>{client.aiCheckedAt ? `Last run ${fmtWhen(client.aiCheckedAt)}; repeats every ${AI_CHECK_EVERY_DAYS} days.` : `Runs overnight, then every ${AI_CHECK_EVERY_DAYS} days.`}</span></div>
+        </form>
+        {!aiPromptRows.length && aiSuggest.length > 0 && <p className="vsub" style={{ margin: 0 }}>The grey suggestions come from the tracked keywords; type or paste them in to use them.</p>}
+        {ai === "saved" && <p className="notice">Saved. Removing a question also removes its past answers.</p>}
+        {ai === "started" && <p className="notice">Asking now. Answers show on Overview in a minute or two; refresh to see them.</p>}
+        {ai === "wait" && <p className="notice">It ran less than an hour ago. Try again later.</p>}
+        {client.aiCheckError && <p className="err">Last check had problems: {client.aiCheckError}</p>}
       </section>
 
       <section className="panel" id="google">

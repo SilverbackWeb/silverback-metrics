@@ -5,7 +5,7 @@ import { pathOf } from "./reports";
 export type Step = { channel: string; title: string; detail: string; at: Date | null };
 
 const label: Record<string, string> = {
-  google_ads: "Google Ads", gbp: "Google Business Profile", organic_search: "Google or Bing search", paid_social: "Paid social ad",
+  google_ads: "Google Ads", gbp: "Google Business Profile", organic_search: "Google or Bing search", ai_assistant: "AI assistant (ChatGPT, Gemini, Perplexity…)", paid_social: "Paid social ad",
   microsoft_ads: "Microsoft Ads", email: "Email", other_campaign: "Tagged link", organic_social: "Social media", referral: "Another website", direct: "Typed the address",
   unattributed: "Source not recorded (old tracker)",
 };

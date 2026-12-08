@@ -67,6 +67,9 @@ describe("Google sync", () => {
         ] });
       }
       if (url.includes("analyticsadmin.googleapis.com")) return json({ accountSummaries: [{ displayName: "Exceptional Electric", propertySummaries: [{ property: "properties/987654", displayName: "exceptionalelectric.com" }] }] });
+      if (url.includes("analyticsdata.googleapis.com/v1beta/properties/987654:runReport") && body.includes("sessionSource")) return json({ rows: [
+        { dimensionValues: [{ value: "20261130" }, { value: "chatgpt.com" }, { value: "/panel-upgrade" }], metricValues: [{ value: "5" }, { value: "4" }, { value: "1" }] },
+      ] });
       if (url.includes("analyticsdata.googleapis.com/v1beta/properties/987654:runReport")) return json({ rows: [
         { dimensionValues: [{ value: "20261130" }, { value: "Organic Search" }], metricValues: [{ value: "120" }, { value: "100" }, { value: "80" }, { value: "6" }] },
         { dimensionValues: [{ value: "20261130" }, { value: "Paid Search" }], metricValues: [{ value: "40" }, { value: "38" }, { value: "25" }, { value: "3" }] },
@@ -74,6 +77,7 @@ describe("Google sync", () => {
       if (url.endsWith("/webmasters/v3/sites")) return json({ siteEntry: [{ siteUrl: "sc-domain:exceptionalelectric.com", permissionLevel: "siteOwner" }] });
       if (url.includes("searchAnalytics")) {
         const dims = JSON.parse(body).dimensions[0];
+        if (JSON.parse(body).dimensionFilterGroups) return json({ rows: [{ keys: ["how much does a panel upgrade cost"], clicks: 2, impressions: 90, position: 5.5 }] });
         if (dims === "date") return json({ rows: [{ keys: ["2026-11-14"], clicks: 20, impressions: 400, position: 8.2 }, { keys: ["2026-11-15"], clicks: 22, impressions: 410, position: 8.0 }] });
         return json({ rows: [{ keys: [dims === "query" ? "electrician kirkwood" : "https://exceptionalelectric.com/"], clicks: 12, impressions: 200, position: 3.1 }] });
       }
@@ -95,7 +99,11 @@ describe("Google sync", () => {
     expect(call.createdAt.toISOString()).toBe("2026-11-17T16:20:00.000Z");
     expect(lsa.find((l) => l.type === "chat")!.status).toBe("spam");
     expect((await db.select().from(schema.gscDaily)).length).toBe(2);
-    expect((await db.select().from(schema.gscTop)).length).toBe(2);
+    const top = await db.select().from(schema.gscTop);
+    expect(top.map((t) => [t.kind, t.key]).sort()).toEqual([["page", "https://exceptionalelectric.com/"], ["query", "electrician kirkwood"], ["question", "how much does a panel upgrade cost"]]);
+    const ai = await db.select().from(schema.ga4AiDaily);
+    expect(ai.map((r) => [r.day, r.assistant, r.landingPage, r.sessions])).toEqual([["2026-11-30", "chatgpt", "/panel-upgrade", 5]]);
+    expect((await db.select().from(schema.integrations).where(eq(schema.integrations.kind, "ga4")))[0].config).toMatchObject({ historyLoaded: true, aiHistoryLoaded: true });
     const ga = await db.select().from(schema.ga4Daily);
     expect(ga.map((g) => [g.day, g.channelGroup, g.sessions, g.engagedSessions, g.keyEvents]).sort()).toEqual([["2026-11-30", "Organic Search", 120, 80, 6], ["2026-11-30", "Paid Search", 40, 25, 3]]);
     const adsCfg = (await db.select().from(schema.integrations).where(eq(schema.integrations.kind, "google_ads")))[0].config;

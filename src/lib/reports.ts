@@ -11,7 +11,7 @@ export type ReportLead = {
   landingPage: string | null;
 };
 
-export const CHANNEL_ORDER: Channel[] = ["google_ads", "local_services", "gbp", "organic_search", "paid_social", "microsoft_ads", "email", "other_campaign", "organic_social", "referral", "direct", "unattributed"];
+export const CHANNEL_ORDER: Channel[] = ["google_ads", "local_services", "gbp", "organic_search", "ai_assistant", "paid_social", "microsoft_ads", "email", "other_campaign", "organic_social", "referral", "direct", "unattributed"];
 
 /** Month the new tracker replaced the old one. Leads imported from the old tracker predate it. */
 export const TRACKING_UPGRADE_LABEL = "December 2026";

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireClient } from "@/lib/access";
 import { channelCostsInMonth, leadsInMonth, phoneClicksInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
 import { PhoneClicks } from "@/components/PhoneClicks";
+import { AiVisibility, loadAiVisibility } from "@/components/AiVisibility";
 import { byWeek, channelRoi, estimateOrganic, money, monthLabel, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
 import { SearchProof, UnattributedNote } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
@@ -19,6 +20,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
   ]);
   const sessions = visits.reduce((a, v) => a + v.sessions, 0);
   const s = summarize(leads), p = summarize(prevLeads);
+  const ai = await loadAiVisibility(client, mo.ym, leads);
   const roi = channelRoi(leads, costs.cost), prevRoi = channelRoi(prevLeads, prevCosts.cost);
   const channels = roi.rows;
   const hasCost = roi.total.costCents > 0;
@@ -79,6 +81,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
       </>)}
       <PhoneClicks rows={phoneClicks} />
       <SearchProof rows={search} ym={mo.ym} />
+      <AiVisibility data={ai} showAnswers />
       {sessions > 0 && (
         <section className="panel"><div className="ph"><h2>Website visits</h2><span>from Google Analytics · {sessions.toLocaleString("en-US")} visits, {s.leads ? `1 lead per ${Math.round(sessions / s.leads).toLocaleString("en-US")} visits` : "no leads yet"}</span></div>
           <div className="tbl"><table><thead><tr><th>How they arrived (Google&apos;s grouping)</th><th className="n">Visits</th><th className="n hide-s">Engaged</th><th className="n">Key events</th></tr></thead>

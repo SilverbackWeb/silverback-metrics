@@ -2,7 +2,7 @@
 import { and, desc, eq, inArray, lt, or, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { cleanDomain } from "./util";
-import { dfsPost, findMaps, findOrganic, mapsTask, organicTask, parseRanked, rankedTask } from "./dataforseo";
+import { dfsPost, findAiOverview, findMaps, findOrganic, mapsTask, organicTask, parseRanked, rankedTask } from "./dataforseo";
 
 // Each keyword is checked in each location, on Google and on Maps. Keeping pairs at 10 or fewer keeps a check
 // inside the Worker free plan's 50 outbound requests per run (and DataForSEO cost tiny).
@@ -36,8 +36,10 @@ export async function runRankCheck(clientId: string) {
     const places = { ...client.gbpPlaces };
     const rows = await Promise.all(jobs.map(async ({ k, loc, engine }) => {
       if (engine === "organic") {
-        const r = findOrganic(await dfsPost("serp/google/organic/live/advanced", organicTask(k.keyword, loc)), domain);
-        return { keywordId: k.id, day, engine, location: loc, position: r.position, url: r.url, checkedAt: new Date() };
+        const serp = await dfsPost("serp/google/organic/live/advanced", organicTask(k.keyword, loc));
+        const r = findOrganic(serp, domain), ai = findAiOverview(serp, domain);
+        return { keywordId: k.id, day, engine, location: loc, position: r.position, url: r.url, checkedAt: new Date(),
+          aiOverview: ai.shown, aiCited: ai.cited, aiCitedUrl: ai.citedUrl, aiSources: ai.sources };
       }
       const r = findMaps(await dfsPost("serp/google/maps/live/advanced", mapsTask(k.keyword, loc)), domain, client.gbpName, places[loc]?.cid);
       if (r.place && !places[loc]) places[loc] = r.place; // remember the listing (heat maps center on it)
@@ -46,7 +48,8 @@ export async function runRankCheck(clientId: string) {
     if (rows.length) {
       await db.insert(schema.rankResults).values(rows).onConflictDoUpdate({
         target: [schema.rankResults.keywordId, schema.rankResults.day, schema.rankResults.engine, schema.rankResults.location],
-        set: { position: sql`excluded.position`, url: sql`excluded.url`, checkedAt: sql`excluded.checked_at` },
+        set: { position: sql`excluded.position`, url: sql`excluded.url`, checkedAt: sql`excluded.checked_at`,
+          aiOverview: sql`excluded.ai_overview`, aiCited: sql`excluded.ai_cited`, aiCitedUrl: sql`excluded.ai_cited_url`, aiSources: sql`excluded.ai_sources` },
       });
     }
     await db.update(schema.clients).set({ rankCheckedAt: new Date(), rankCheckError: null, gbpPlaces: places }).where(eq(schema.clients.id, client.id));

@@ -65,6 +65,10 @@ export const clients = pgTable("clients", {
   rankCheckedAt: timestamp("rank_checked_at", { withTimezone: true }),
   rankCheckError: text("rank_check_error"),
   rankedSnapshotAt: timestamp("ranked_snapshot_at", { withTimezone: true }),
+  // AI visibility: competitors to compare against in AI answers, and when the monthly AI check last ran.
+  aiCompetitors: jsonb("ai_competitors").$type<{ name: string; domain: string | null }[]>().default([]).notNull(),
+  aiCheckedAt: timestamp("ai_checked_at", { withTimezone: true }),
+  aiCheckError: text("ai_check_error"),
   createdAt: created(),
 });
 
@@ -311,6 +315,11 @@ export const rankResults = pgTable("rank_results", {
   location: text("location").default("").notNull(),
   position: integer("position"),     // null = not in results
   url: text("url"),
+  // Organic checks only: did Google show an AI Overview for this search, and did it cite the client's site?
+  aiOverview: boolean("ai_overview"),
+  aiCited: boolean("ai_cited"),
+  aiCitedUrl: text("ai_cited_url"),
+  aiSources: jsonb("ai_sources").$type<string[]>(), // the sites the AI Overview cited, in order
   checkedAt: timestamp("checked_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [primaryKey({ columns: [t.keywordId, t.day, t.engine, t.location] })]);
 
@@ -349,3 +358,40 @@ export const heatmapPoints = pgTable("heatmap_points", {
   lng: doublePrecision("lng").notNull(),
   rank: integer("rank"), // null = not in top 20
 }, (t) => [primaryKey({ columns: [t.scanId, t.row, t.col] })]);
+
+// ---------- AI visibility ----------
+
+/** GA4 visits referred by AI assistants (ChatGPT, Perplexity, Gemini, ...), by day and landing page. */
+export const ga4AiDaily = pgTable("ga4_ai_daily", {
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  day: date("day").notNull(),
+  assistant: text("assistant").notNull(), // key from ai-sources.ts
+  landingPage: text("landing_page").default("").notNull(),
+  sessions: integer("sessions").default(0).notNull(),
+  engagedSessions: integer("engaged_sessions").default(0).notNull(),
+  keyEvents: doublePrecision("key_events").default(0).notNull(),
+}, (t) => [primaryKey({ columns: [t.clientId, t.day, t.assistant, t.landingPage] })]);
+
+/** Questions a customer might ask an AI assistant ("best electrician in Kirkwood MO"), checked monthly. */
+export const aiPrompts = pgTable("ai_prompts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  prompt: text("prompt").notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex("ai_prompts_client_prompt").on(t.clientId, t.prompt)]);
+
+/** What one AI assistant answered to one prompt on one day, and whether the client (and competitors) were in it. */
+export const aiAnswers = pgTable("ai_answers", {
+  promptId: uuid("prompt_id").notNull().references(() => aiPrompts.id, { onDelete: "cascade" }),
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  day: date("day").notNull(),
+  engine: text("engine").notNull(), // chatgpt | gemini | perplexity
+  mentioned: boolean("mentioned").default(false).notNull(),
+  cited: boolean("cited").default(false).notNull(), // linked the client's website as a source
+  rank: integer("rank"), // 1 = the first business named in the answer
+  competitors: jsonb("competitors").$type<string[]>().default([]).notNull(), // competitor names mentioned
+  sources: jsonb("sources").$type<string[]>().default([]).notNull(), // sites cited, in order
+  answer: text("answer"),
+  error: text("error"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.promptId, t.day, t.engine] }), index("ai_answers_client_day").on(t.clientId, t.day)]);

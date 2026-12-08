@@ -50,6 +50,7 @@ export function channelFromSourceName(name: string | null): Channel | null {
   if (/(my business|gmb|business profile|google maps|gbp)/.test(s)) return "gbp";
   if (/(bing ads|microsoft ads|bing paid)/.test(s)) return "microsoft_ads";
   if (/(facebook|instagram|meta).*(paid|ads)|(paid|ads).*(facebook|instagram|meta)/.test(s)) return "paid_social";
+  if (/(chatgpt|openai|perplexity|gemini|copilot|claude|\bai (assistant|search)\b)/.test(s)) return "ai_assistant";
   if (/(google|bing|yahoo|duckduckgo).*(organic)|organic search/.test(s)) return "organic_search";
   if (/(facebook|instagram|linkedin|nextdoor|youtube|tiktok)/.test(s)) return "organic_social";
   if (/direct/.test(s)) return "direct";
