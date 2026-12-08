@@ -174,7 +174,10 @@ describe("AI visibility on the pages", () => {
     await as(agencyId, true);
     const st = await render((await import("@/app/c/[clientId]/setup/page")).default(p()));
     expect(st).toContain('id="ai"');
-    expect(st).toContain("Acme Electric | acme.com");
+    expect(st).toContain('name="cname" value="Acme Electric"');
+    expect(st).toContain('name="csite" value="acme.com"');
+    expect(st).toContain('name="prompt" value="Best electrician in Kirkwood, MO?"');
+    if (process.env.SNAP) require("node:fs").writeFileSync(process.env.SNAP, st);
     process.env.DATAFORSEO_LOGIN = "l"; process.env.DATAFORSEO_PASSWORD = "p";
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
