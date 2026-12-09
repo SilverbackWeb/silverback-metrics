@@ -8,6 +8,8 @@ import { leadsInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/
 import { TRACKING_UPGRADE_LABEL, currentMonth, estimateOrganic, monthLabel, monthRange, summarize } from "@/lib/reports";
 import { SearchProof } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
+import { SiteAuditPanel } from "@/components/SiteAudit";
+import { auditState } from "@/lib/site-audit";
 import { KeywordControls, LocationsForm, TrackedTable, fmtN, path } from "@/components/Rankings";
 
 function ClicksChart({ rows }: { rows: { month: string; clicks: number }[] }) {
@@ -35,6 +37,7 @@ export default async function Seo({ params, searchParams }: { params: Promise<{ 
   const asOf = past ? monthRange(mo.ym, client.timezone).end.toISOString().slice(0, 10) : undefined; // rankings as of the month's end
   const [tracked, ranked, gscAll, leads, prevLeads, top, visits] = await Promise.all([trackedTable(client.id, asOf), rankedSummary(client.id, asOf), searchByMonth(client.id),
     leadsInMonth(client.id, mo.ym, client.timezone), leadsInMonth(client.id, mo.prev, client.timezone), db.select().from(schema.gscTop).where(eq(schema.gscTop.clientId, client.id)), visitsInMonth(client.id, mo.ym, client.timezone)]);
+  const audit = user.isAgency ? await auditState({ clientId: client.id }) : null;
   const topQ = top.filter((t) => t.kind === "query").sort((a, b) => b.clicks - a.clicks).slice(0, 15);
   const topP = top.filter((t) => t.kind === "page").sort((a, b) => b.clicks - a.clicks).slice(0, 10);
   const when = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -101,6 +104,8 @@ export default async function Seo({ params, searchParams }: { params: Promise<{ 
         <TrackedTable rows={tracked} engine="organic" clientId={client.id} back="seo" isAgency={user.isAgency} when={when} />
         {user.isAgency && <KeywordControls clientId={client.id} back="seo" error={client.rankCheckError} e={e} connected={hasDataForSeo()} ready={ready} />}
       </section>
+
+      {audit && <SiteAuditPanel clientId={client.id} done={audit.done} running={audit.running} failed={audit.lastFailed} e={e} when={when} connected={hasDataForSeo()} />}
 
       <section className="panel">
         <div className="ph"><h2>Keywords on page 1 of Google</h2><span>{ranked ? <>{ranked.page1} keywords · as of {ranked.day} · <a href={`/c/${client.id}/seo/keywords`}>Show all {ranked.total} keywords →</a></> : "monthly"}</span></div>

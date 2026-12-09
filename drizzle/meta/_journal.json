@@ -71,6 +71,13 @@
       "when": 1796674512531,
       "tag": "0009_ai_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796843312285,
+      "tag": "0010_site_audits",
+      "breakpoints": true
     }
   ]
 }

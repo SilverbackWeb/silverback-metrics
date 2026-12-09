@@ -6,8 +6,9 @@ import { seoHourly } from "@/lib/seo";
 import { heatmapsDue } from "@/lib/heatmap";
 import { googleHourly } from "@/lib/google-sync";
 import { aiDue } from "@/lib/ai-visibility";
+import { auditsDue } from "@/lib/site-audit";
 
-const JOBS = new Set(["nightly-sync", "monthly-heatmaps", "seo-hourly", "google-hourly"]);
+const JOBS = new Set(["nightly-sync", "monthly-heatmaps", "seo-hourly", "google-hourly", "site-audits"]);
 
 export async function POST(req: Request, ctx: { params: Promise<{ job: string }> }) {
   const { job } = await ctx.params;
@@ -17,6 +18,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ job: string }>
   }
   if (!JOBS.has(job)) return new Response("unknown job", { status: 404 });
 
+  // Monthly technical site audit, one client per run; also finishes crawls whose pingback was missed.
+  if (job === "site-audits") {
+    const base = (process.env.APP_URL ?? "").replace(/\/$/, "");
+    return Response.json({ ok: true, job, audit: await auditsDue(base || null) });
+  }
   if (job === "google-hourly") return Response.json({ ok: true, job, synced: await googleHourly() });
   if (job === "seo-hourly") {
     const seo = await seoHourly();

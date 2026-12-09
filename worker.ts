@@ -13,6 +13,7 @@ const JOBS: Record<string, string> = {
   "0 10 1 * *": "monthly-heatmaps",
   "20 * * * *": "seo-hourly",
   "40 * * * *": "google-hourly",
+  "50 * * * *": "site-audits",
 };
 
 export default {
