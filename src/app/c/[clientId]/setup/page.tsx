@@ -163,8 +163,13 @@ async function saveAi(clientId: string, form: FormData) {
   "use server";
   const { client, user } = await requireClient(clientId);
   if (!user.isAgency) notFound();
-  const prompts = parsePrompts(String(form.get("prompts") ?? ""));
-  const competitors = parseCompetitors(String(form.get("competitors") ?? ""));
+  // One input per question, and a name + website pair per competitor.
+  const prompts = parsePrompts(form.getAll("prompt").map(String).join("\n"));
+  const names = form.getAll("cname").map(String), sites = form.getAll("csite").map(String);
+  const competitors = parseCompetitors(names.map((n, k) => {
+    const name = n.trim(), site = (sites[k] ?? "").trim();
+    return name && site ? `${name} | ${site}` : name || site;
+  }).join("\n"));
   const existing = await db.select().from(schema.aiPrompts).where(eq(schema.aiPrompts.clientId, client.id));
   const gone = existing.filter((p) => !prompts.includes(p.prompt)).map((p) => p.id);
   const added = prompts.filter((p) => !existing.some((e) => e.prompt === p));
@@ -359,19 +364,36 @@ export default async function Setup({ params, searchParams }: { params: Promise<
         <div className="ph"><h2>AI visibility</h2><span>{!hasDataForSeo() ? "DataForSEO is not connected" : aiLast?.day ? `last asked ${aiLast.day}: named in ${aiLast.named} of ${aiLast.n} answers` : aiPromptRows.length ? "first check runs tonight" : "add prompts to start"}</span></div>
         <p style={{ margin: 0, fontSize: 14 }}>
           Questions a customer might ask an AI assistant. Each month, every question is asked on ChatGPT, Gemini and Perplexity (with web search on), and Overview and the monthly report show whether {client.name} was named, linked, and how often compared with the competitors below.
-          Up to {MAX_AI_PROMPTS} questions and {MAX_AI_COMPETITORS} competitors; each answer costs DataForSEO a few cents, so a full check is usually well under $1. Put the town in the question, e.g. &quot;best electrician in Kirkwood, MO&quot;.
+          Up to {MAX_AI_PROMPTS} questions and {MAX_AI_COMPETITORS} competitors; each answer costs DataForSEO a few cents, so a full check is usually well under $1. Put the town in each question. A competitor needs a name, a website, or both (the website also counts when an AI links to it).
           Google AI Overviews are checked automatically with the weekly rankings for the tracked keywords on the SEO tab.
         </p>
-        <form action={saveAi.bind(null, client.id)} style={{ display: "grid", gap: 10 }}>
-          <label className="vsub" style={{ margin: 0 }}>Questions, one per line
-            <textarea name="prompts" rows={5} defaultValue={aiPromptRows.map((p) => p.prompt).join("\n")} placeholder={aiSuggest.length ? aiSuggest.join("\n") : "Who is the best electrician in Kirkwood, MO? Recommend a few companies."} /></label>
-          <label className="vsub" style={{ margin: 0 }}>Competitors, one per line as Name | website
-            <textarea name="competitors" rows={3} defaultValue={client.aiCompetitors.map((c) => (c.domain ? `${c.name} | ${c.domain}` : c.name)).join("\n")} placeholder={"Acme Electric | acmeelectric.com\nBright Spark Electrical | brightspark.com"} /></label>
+        <form action={saveAi.bind(null, client.id)} style={{ display: "grid", gap: 14 }}>
+          <fieldset className="aiset">
+            <legend>Questions to ask</legend>
+            {!aiPromptRows.length && aiSuggest.length > 0 && <p className="vsub" style={{ margin: 0 }}>Filled in from the tracked keywords. Edit or clear any of them, then Save.</p>}
+            {Array.from({ length: MAX_AI_PROMPTS }, (_, k) => {
+              const value = aiPromptRows[k]?.prompt ?? (aiPromptRows.length ? "" : aiSuggest[k] ?? "");
+              return <input key={k} name="prompt" defaultValue={value} aria-label={`Question ${k + 1}`} maxLength={300}
+                placeholder={k === 0 ? "Who is the best roofer in Villa Ridge, MO? Recommend a few companies." : `Question ${k + 1} (optional)`} />;
+            })}
+          </fieldset>
+          <fieldset className="aiset">
+            <legend>Competitors to compare against</legend>
+            <div className="airow head" aria-hidden="true"><span>Business name</span><span>Website</span></div>
+            {Array.from({ length: MAX_AI_COMPETITORS }, (_, k) => {
+              const c = client.aiCompetitors[k];
+              return (
+                <div className="airow" key={k}>
+                  <input name="cname" defaultValue={c?.name ?? ""} placeholder={k === 0 ? "Acme Roofing" : ""} aria-label={`Competitor ${k + 1} name`} maxLength={80} />
+                  <input name="csite" defaultValue={c?.domain ?? ""} placeholder={k === 0 ? "acmeroofing.com" : ""} aria-label={`Competitor ${k + 1} website`} maxLength={200} />
+                </div>
+              );
+            })}
+          </fieldset>
           <div className="filters"><SubmitButton className="btn" type="submit">Save</SubmitButton>
             {aiPromptRows.length > 0 && hasDataForSeo() && <SubmitButton className="btn ghost" type="submit" formAction={checkAiNow.bind(null, client.id)}>Ask the AI assistants now</SubmitButton>}
             <span className="vsub" style={{ margin: 0 }}>{client.aiCheckedAt ? `Last run ${fmtWhen(client.aiCheckedAt)}; repeats every ${AI_CHECK_EVERY_DAYS} days.` : `Runs overnight, then every ${AI_CHECK_EVERY_DAYS} days.`}</span></div>
         </form>
-        {!aiPromptRows.length && aiSuggest.length > 0 && <p className="vsub" style={{ margin: 0 }}>The grey suggestions come from the tracked keywords; type or paste them in to use them.</p>}
         {ai === "saved" && <p className="notice">Saved. Removing a question also removes its past answers.</p>}
         {ai === "started" && <p className="notice">Asking now. Answers show on Overview in a minute or two; refresh to see them.</p>}
         {ai === "wait" && <p className="notice">It ran less than an hour ago. Try again later.</p>}

@@ -13,14 +13,16 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
   const mo = resolveMonth((await searchParams).m, tz);
+  const leadsP = leadsInMonth(client.id, mo.ym, tz);
+  const aiP = leadsP.then((l) => loadAiVisibility(client, mo.ym, l)); // runs alongside the queries below
   const [leads, prevLeads, costs, prevCosts, visits, search, phoneClicks] = await Promise.all([
-    leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
+    leadsP, leadsInMonth(client.id, mo.prev, tz),
     channelCostsInMonth(client.id, mo.ym, tz, user.isAgency), channelCostsInMonth(client.id, mo.prev, tz, user.isAgency),
     visitsInMonth(client.id, mo.ym, tz), searchByMonth(client.id), phoneClicksInMonth(client.id, mo.ym, tz),
   ]);
   const sessions = visits.reduce((a, v) => a + v.sessions, 0);
+  const ai = await aiP;
   const s = summarize(leads), p = summarize(prevLeads);
-  const ai = await loadAiVisibility(client, mo.ym, leads);
   const roi = channelRoi(leads, costs.cost), prevRoi = channelRoi(prevLeads, prevCosts.cost);
   const channels = roi.rows;
   const hasCost = roi.total.costCents > 0;

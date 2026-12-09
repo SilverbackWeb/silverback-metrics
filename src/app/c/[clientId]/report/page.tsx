@@ -36,8 +36,10 @@ export default async function Report({ params, searchParams }: { params: Promise
   const mo = resolveMonth(sp.m, tz);
   const { start, end } = monthRange(mo.ym, tz);
   const day = (d: Date) => d.toISOString().slice(0, 10);
+  const leadsP = leadsInMonth(client.id, mo.ym, tz);
+  const aiP = leadsP.then((l) => loadAiVisibility(client, mo.ym, l)); // runs alongside the queries below
   const [leads, prevLeads, costs, prevCosts, visits, search, [note], camps, phoneClicks] = await Promise.all([
-    leadsInMonth(client.id, mo.ym, tz), leadsInMonth(client.id, mo.prev, tz),
+    leadsP, leadsInMonth(client.id, mo.prev, tz),
     channelCostsInMonth(client.id, mo.ym, tz), channelCostsInMonth(client.id, mo.prev, tz), // ad spend only, by design
     visitsInMonth(client.id, mo.ym, tz),
     searchByMonth(client.id),
@@ -47,8 +49,8 @@ export default async function Report({ params, searchParams }: { params: Promise
       .groupBy(schema.adsDaily.campaignId),
     phoneClicksInMonth(client.id, mo.ym, tz),
   ]);
+  const ai = await aiP;
   const s = summarize(leads), p = summarize(prevLeads);
-  const ai = await loadAiVisibility(client, mo.ym, leads);
   const roi = channelRoi(leads, costs.cost), prevRoi = channelRoi(prevLeads, prevCosts.cost);
   const hasCost = roi.total.costCents > 0;
   const sessions = visits.reduce((a, v) => a + v.sessions, 0);
