@@ -8,7 +8,7 @@ import { classify, sourceMedium } from "@/lib/attribution";
 import { channelFromSourceName } from "@/lib/callrail";
 import { findAiOverview, organicTask } from "@/lib/dataforseo";
 import { ga4AiRows, QUESTION_PATTERN } from "@/lib/google-sync";
-import { analyzeAnswer, brandNames, parseCompetitors, parseLlmAnswer, parsePrompts, shareOfVoice, suggestPrompts, type Brand } from "@/lib/ai-visibility";
+import { pickModel, analyzeAnswer, brandNames, parseCompetitors, parseLlmAnswer, parsePrompts, shareOfVoice, suggestPrompts, type Brand } from "@/lib/ai-visibility";
 
 process.env.AUTH_SECRET = "test-secret-at-least-16";
 const holder: { db: Awaited<ReturnType<typeof makeTestDb>> | null; token: string | null } = { db: null, token: null };
@@ -107,6 +107,22 @@ describe("scoring AI answers", () => {
   });
 });
 
+describe("retired model names", () => {
+  it("picks a current web-search model from DataForSEO's list", () => {
+    const gem = [
+      { model_name: "gemini-3-pro", reasoning: true, web_search_supported: true },
+      { model_name: "gemini-3-flash-preview-11-01", web_search_supported: true },
+      { model_name: "gemini-3-flash-lite", web_search_supported: true },
+      { model_name: "gemini-3-flash", web_search_supported: true },
+      { model_name: "gemini-2.5-flash", web_search_supported: true },
+      { model_name: "gemini-3.5-flash-nosearch", web_search_supported: false },
+    ];
+    expect(pickModel(gem, "gemini")).toBe("gemini-3-flash");
+    expect(pickModel([{ model_name: "gpt-5", web_search_supported: true }, { model_name: "gpt-5-mini", web_search_supported: true }, { model_name: "gpt-5-mini-2025-08-07", web_search_supported: true }], "chatgpt")).toBe("gpt-5-mini");
+    expect(pickModel([], "perplexity")).toBeNull();
+  });
+});
+
 describe("Google syncs", () => {
   it("GA4 AI rows merge sources per assistant and drop non-AI rows", () => {
     const report = { rows: [
@@ -180,15 +196,18 @@ describe("AI visibility on the pages", () => {
     if (process.env.SNAP) require("node:fs").writeFileSync(process.env.SNAP, st);
     process.env.DATAFORSEO_LOGIN = "l"; process.env.DATAFORSEO_PASSWORD = "p";
     const calls: string[] = [];
-    vi.stubGlobal("fetch", async (url: string) => {
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       calls.push(url);
+      if (url.endsWith("gemini/llm_responses/models")) return Response.json({ tasks: [{ status_code: 20000, result: [{ model_name: "gemini-9-flash", web_search_supported: true }] }] });
+      if (url.includes("gemini") && !String(init?.body).includes("gemini-9-flash")) return Response.json({ tasks: [{ status_code: 40501, status_message: "Invalid Field: 'model_name'." }] });
       return Response.json({ tasks: [{ status_code: 20000, result: [{ items: [{ type: "message", sections: [{ text: url.includes("gemini") ? "Call Acme Electric." : "Exceptional Electric and Acme Electric." }] }] }] }] });
     });
     const { runAiCheck } = await import("@/lib/ai-visibility");
     const r = await runAiCheck(clientId);
     vi.unstubAllGlobals();
     expect(r).toEqual({ answers: 3, failed: 0 });
-    expect(calls.filter((u) => u.includes("llm_responses/live"))).toHaveLength(3);
+    expect(calls.filter((u) => u.includes("llm_responses/live"))).toHaveLength(4); // Gemini retried once with a current model
+    expect(calls.filter((u) => u.endsWith("/models"))).toHaveLength(1);
     const { eq } = await import("drizzle-orm");
     const rows = await holder.db!.select().from(schema.aiAnswers).where(eq(schema.aiAnswers.clientId, clientId));
     expect(rows.find((x) => x.engine === "gemini")).toMatchObject({ mentioned: false, competitors: ["Acme Electric"], error: null });

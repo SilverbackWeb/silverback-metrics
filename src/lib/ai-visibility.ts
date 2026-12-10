@@ -22,23 +22,44 @@ const DAY = 864e5;
 /** How often each client's prompts are re-asked. */
 export const AI_CHECK_EVERY_DAYS = 30;
 
-export type AiEngine = { key: string; label: string; path: string; task: (prompt: string) => Json };
+export type AiEngine = { key: string; label: string; path: string; task: (prompt: string, model?: string) => Json };
 
 /** Model names can be changed without a deploy via AI_MODEL_CHATGPT / AI_MODEL_GEMINI / AI_MODEL_PERPLEXITY secrets. */
 export const AI_ENGINES: AiEngine[] = [
   {
     key: "chatgpt", label: "ChatGPT", path: "ai_optimization/chat_gpt/llm_responses/live",
-    task: (p) => ({ user_prompt: p, model_name: process.env.AI_MODEL_CHATGPT || "gpt-4o-mini", web_search: true, web_search_country_iso_code: "US", max_output_tokens: 1500 }),
+    task: (p, m) => ({ user_prompt: p, model_name: m || process.env.AI_MODEL_CHATGPT || "gpt-4o-mini", web_search: true, web_search_country_iso_code: "US", max_output_tokens: 1500 }),
   },
   {
     key: "gemini", label: "Gemini", path: "ai_optimization/gemini/llm_responses/live",
-    task: (p) => ({ user_prompt: p, model_name: process.env.AI_MODEL_GEMINI || "gemini-2.5-flash", web_search: true, max_output_tokens: 1500 }),
+    task: (p, m) => ({ user_prompt: p, model_name: m || process.env.AI_MODEL_GEMINI || "gemini-2.5-flash", web_search: true, max_output_tokens: 1500 }),
   },
   {
     key: "perplexity", label: "Perplexity", path: "ai_optimization/perplexity/llm_responses/live",
-    task: (p) => ({ user_prompt: p, model_name: process.env.AI_MODEL_PERPLEXITY || "sonar", web_search_country_iso_code: "US", max_output_tokens: 1500 }),
+    task: (p, m) => ({ user_prompt: p, model_name: m || process.env.AI_MODEL_PERPLEXITY || "sonar", web_search_country_iso_code: "US", max_output_tokens: 1500 }),
   },
 ];
+/**
+ * Providers retire model names, and DataForSEO then answers "Invalid Field: 'model_name'". When that happens, pick a
+ * current model from DataForSEO's free models list: one with web search, preferring "flash"/"mini"/"sonar" (cheap),
+ * skipping previews and "lite", newest version first.
+ */
+export function pickModel(models: Json[], engine: string): string | null {
+  const ok = models.filter((m) => m?.web_search_supported && typeof m.model_name === "string" && !m.reasoning && !/preview|lite|latest|-\d{3}$|\d{4}-\d{2}-\d{2}/.test(m.model_name));
+  const want = engine === "gemini" ? /flash/ : engine === "chatgpt" ? /mini/ : /^sonar$|sonar/;
+  const ver = (n: string) => Number((n.match(/(\d+(?:\.\d+)?)/) ?? [0, 0])[1]);
+  const ranked = [...ok].sort((a, b) => Number(want.test(b.model_name)) - Number(want.test(a.model_name)) || ver(b.model_name) - ver(a.model_name));
+  return ranked[0]?.model_name ?? null;
+}
+
+async function currentModel(engine: AiEngine): Promise<string | null> {
+  const login = process.env.DATAFORSEO_LOGIN, pw = process.env.DATAFORSEO_PASSWORD;
+  const res = await fetch(`https://api.dataforseo.com/v3/${engine.path.replace(/\/live$/, "/models")}`, { headers: { authorization: `Basic ${btoa(`${login}:${pw}`)}` } });
+  if (!res.ok) return null;
+  const body = (await res.json()) as Json;
+  return pickModel((body.tasks?.[0]?.result ?? []) as Json[], engine.key);
+}
+
 export const engineLabel = (k: string) => AI_ENGINES.find((e) => e.key === k)?.label ?? k;
 
 // ---------- parsing and scoring (pure) ----------
@@ -183,11 +204,24 @@ export async function runAiCheck(clientId: string) {
   const me: Brand = { name: client.name, names: brandNames([client.name, client.gbpName], domain), domain };
   const comps: Brand[] = client.aiCompetitors.map((c) => ({ name: c.name, names: brandNames([c.name], c.domain), domain: c.domain }));
   const day = todayIso();
+  // If an engine's model name was retired, look up a current one once (free) and use it for every prompt.
+  const models = new Map<string, Promise<string | null>>();
+  const ask = async (e: AiEngine, prompt: string) => {
+    const m = models.has(e.key) ? await models.get(e.key)! : undefined;
+    try { return await dfsPost(e.path, e.task(prompt, m ?? undefined)); }
+    catch (x) {
+      if (m !== undefined || !/model_name/i.test((x as Error).message)) throw x;
+      if (!models.has(e.key)) models.set(e.key, currentModel(e).catch(() => null));
+      const next = await models.get(e.key)!;
+      if (!next) throw x;
+      return dfsPost(e.path, e.task(prompt, next));
+    }
+  };
   const jobs = prompts.flatMap((p) => AI_ENGINES.map((e) => ({ p, e })));
   const rows = await Promise.all(jobs.map(async ({ p, e }) => {
     const base = { promptId: p.id, clientId: client.id, day, engine: e.key, checkedAt: new Date() };
     try {
-      const answer = parseLlmAnswer(await dfsPost(e.path, e.task(p.prompt)));
+      const answer = parseLlmAnswer(await ask(e, p.prompt));
       if (!answer.text.trim()) throw new Error("empty answer");
       return { ...base, ...analyzeAnswer(answer, me, comps), answer: answer.text.slice(0, 6000), error: null };
     } catch (x) {
@@ -209,7 +243,7 @@ export async function aiDue() {
   const hasPrompts = sql`exists (select 1 from ${schema.aiPrompts} where ${schema.aiPrompts.clientId} = ${schema.clients.id})`;
   const [due] = await db.select({ id: schema.clients.id }).from(schema.clients)
     .where(and(hasPrompts, or(isNull(schema.clients.aiCheckedAt), lt(schema.clients.aiCheckedAt, new Date(Date.now() - AI_CHECK_EVERY_DAYS * DAY)))))
-    .orderBy(schema.clients.aiCheckedAt).limit(1);
+    .orderBy(sql`${schema.clients.aiCheckedAt} asc nulls first`).limit(1); // never-checked clients first
   if (!due) return null;
   await runAiCheck(due.id);
   return due.id;
