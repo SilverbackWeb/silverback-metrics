@@ -291,14 +291,14 @@ export async function requestRefresh(args: { client?: string; domain?: string; w
 // ---------- work log ----------
 
 const entryOut = (e: typeof schema.workLog.$inferSelect) => ({
-  id: e.id, date: e.day, title: e.title, details: e.details, category: e.category, url: e.url,
+  id: e.id, date: e.day, title: e.title, summary: e.details, items: e.items, category: e.category, url: e.url,
   showToClient: e.clientVisible, addedBy: e.source === "agent" ? "agent" : "team",
 });
 
 export async function addWorkLog(args: Record<string, unknown>) {
   const c = await mustFindClient(args.client);
   try {
-    const r = await addEntry(c.id, c.timezone, { day: args.date, title: args.title, details: args.details, category: args.category, url: args.url, clientVisible: args.show_to_client }, { source: "agent" });
+    const r = await addEntry(c.id, c.timezone, { day: args.date, title: args.title, details: args.summary ?? args.details, items: args.items, category: args.category, url: args.url, clientVisible: args.show_to_client }, { source: "agent" });
     return { client: c.name, saved: true, updatedExisting: r.updated, entry: entryOut(r.entry),
       message: r.updated ? "An entry with the same date and title already existed, so it was updated." : "Saved to the client's work log." };
   } catch (e) {
@@ -352,11 +352,15 @@ export const TOOLS = [
   },
   {
     name: "add_work_log",
-    description: `Record something you (or Silverback) did for a client in the client's work log, so the team has a dated record and can send the client a PDF of it. One entry per piece of work, written for the client to read: a short title saying what was done (e.g. "Rewrote the title tags on 12 service pages") and optional details with the why and what changed. Never include fees, prices Silverback charges, or lead names/phone numbers. category is one of: ${WORK_CATEGORIES.join(", ")}. date defaults to today in the client's time zone. Saving the same date and title again updates the earlier entry instead of adding a duplicate. Set show_to_client=false for internal notes that shouldn't go in the client's PDF.`,
+    description: `Record something you (or Silverback) did for a client in the client's work log, so the team has a dated record and can send the client a PDF of it. One entry per piece of work, written for the client to read. The client sees each entry as a title with a checklist under it, so keep it scannable: a short title for the job (e.g. "Rebuilt the Washington and Union town pages"), an optional one-sentence summary of why, and items: 2-8 checklist lines, each a short "what we did" (under ~12 words, starts with a past-tense verb) with an optional short "why". No paragraphs, no long lists of URLs (put the main page in url). Never include fees, prices Silverback charges, or lead names/phone numbers. category is one of: ${WORK_CATEGORIES.join(", ")}. date defaults to today in the client's time zone. Saving the same date and title again updates the earlier entry instead of adding a duplicate. Set show_to_client=false for internal notes that shouldn't go in the client's PDF.`,
     inputSchema: { type: "object", properties: {
       client: clientArg,
       title: { type: "string", description: "What was done, one line (under 200 characters), plain English for the client." },
-      details: { type: "string", description: "Optional: more detail, e.g. which pages, why, what to expect. Up to 4000 characters." },
+      summary: { type: "string", description: "Optional: one sentence on why this work was done or what it achieves." },
+      items: { type: "array", maxItems: 25, description: "Checklist of what was done, 2-8 items.", items: { type: "object", properties: {
+        what: { type: "string", description: "What we did, short, e.g. \"Fixed the service-area map labels\"." },
+        why: { type: "string", description: "Optional: short reason or result, e.g. \"A dot labeled Washington was actually Union\"." },
+      }, required: ["what"], additionalProperties: false } },
       date: { type: "string", description: "YYYY-MM-DD the work was done. Defaults to today." },
       category: { type: "string", enum: [...WORK_CATEGORIES] },
       url: { type: "string", description: "Optional: the page or item the work was on." },

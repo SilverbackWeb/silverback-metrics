@@ -1,0 +1,1 @@
+ALTER TABLE "work_log" ADD COLUMN "items" jsonb DEFAULT '[]'::jsonb NOT NULL;

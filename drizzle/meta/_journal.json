@@ -85,6 +85,13 @@
       "when": 1797001861697,
       "tag": "0011_work_log",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797010791472,
+      "tag": "0012_work_log_items",
+      "breakpoints": true
     }
   ]
 }

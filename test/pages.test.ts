@@ -116,7 +116,8 @@ describe("work log", () => {
     const db = holder.db!;
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
     await db.insert(schema.workLog).values([
-      { clientId: gateway, day: today, title: "Fixed 3 broken links", category: "Technical", source: "agent" },
+      { clientId: gateway, day: today, title: "Fixed 3 broken links", category: "Technical", source: "agent", items: [{ text: "Redirected the old gutters page", why: "It returned a 404" }] },
+      { clientId: gateway, day: today, title: "Older free-text entry", details: "Some context.\n- First bullet\n- Second bullet" },
       { clientId: gateway, day: today, title: "Internal: check retainer invoice", clientVisible: false },
       { clientId: other, day: today, title: "Other client's work" },
     ]);
@@ -129,6 +130,10 @@ describe("work log", () => {
     const pdf = (await render((await import("@/app/c/[clientId]/log/pdf/page")).default(p))).replace(/<!-- -->/g, "");
     expect(pdf).toContain("Work completed");
     expect(pdf).toContain("Fixed 3 broken links");
+    expect(pdf).toContain("Redirected the old gutters page");
+    expect(pdf).toContain("It returned a 404");
+    expect(pdf).toContain("<li>"); // bullets from older free text become checklist items
+    expect(pdf).toContain("Second bullet");
     expect(pdf).not.toContain("retainer");
     expect(pdf).not.toContain("SEO agent");
   });
