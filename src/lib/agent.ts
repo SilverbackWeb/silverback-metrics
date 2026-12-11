@@ -1,7 +1,7 @@
 /**
- * Read-only API for Silverback's own AI agents (e.g. the SEO agent): every client's latest SEO data from the
- * dashboard, so the agent never pays DataForSEO for a check the dashboard already ran, plus a way to ask for a
- * fresh check that goes through the dashboard's own limits.
+ * API for Silverback's own AI agents (e.g. the SEO agent): every client's latest SEO data from the
+ * dashboard, so the agent never pays DataForSEO for a check the dashboard already ran, a way to ask for a
+ * fresh check that goes through the dashboard's own limits, and the client work log (read and add entries).
  *
  * Auth: one secret key (Worker secret AGENT_API_KEY). Served two ways from the same tools:
  * an MCP server (/api/agent/mcp) and plain JSON (/api/agent/v1/...).
@@ -16,6 +16,7 @@ import { aiChecks, aiOverviews, engineLabel, questionQueries, runAiCheck, shareO
 import { searchByMonth } from "./queries";
 import { auditState, requestAudit } from "./site-audit";
 import { hasDataForSeo } from "./dataforseo";
+import { WORK_CATEGORIES, addEntry, listEntries, parseDay } from "./work-log";
 
 type Client = typeof schema.clients.$inferSelect;
 type Audit = typeof schema.siteAudits.$inferSelect;
@@ -287,6 +288,33 @@ export async function requestRefresh(args: { client?: string; domain?: string; w
   return { what, client: c.name, started: true, done: true, answers: r.answers, failed: r.failed, message: "AI answers re-checked. get_seo_report has them." };
 }
 
+// ---------- work log ----------
+
+const entryOut = (e: typeof schema.workLog.$inferSelect) => ({
+  id: e.id, date: e.day, title: e.title, details: e.details, category: e.category, url: e.url,
+  showToClient: e.clientVisible, addedBy: e.source === "agent" ? "agent" : "team",
+});
+
+export async function addWorkLog(args: Record<string, unknown>) {
+  const c = await mustFindClient(args.client);
+  try {
+    const r = await addEntry(c.id, c.timezone, { day: args.date, title: args.title, details: args.details, category: args.category, url: args.url, clientVisible: args.show_to_client }, { source: "agent" });
+    return { client: c.name, saved: true, updatedExisting: r.updated, entry: entryOut(r.entry),
+      message: r.updated ? "An entry with the same date and title already existed, so it was updated." : "Saved to the client's work log." };
+  } catch (e) {
+    throw new AgentError(e instanceof Error ? e.message : "Couldn't save the entry.");
+  }
+}
+
+export async function getWorkLog(args: Record<string, unknown>) {
+  const c = await mustFindClient(args.client);
+  const from = args.from ? parseDay(args.from) : null, to = args.to ? parseDay(args.to) : null;
+  if ((args.from && !from) || (args.to && !to)) throw new AgentError("from and to must look like 2026-12-01.");
+  const limit = Math.min(Math.max(Number(args.limit) || 100, 1), 500);
+  const rows = await listEntries(c.id, { from, to, limit });
+  return { client: c.name, from, to, returned: rows.length, entries: rows.map(entryOut) };
+}
+
 // ---------- tool catalog (MCP and REST share it) ----------
 
 const clientArg = { type: "string", description: "Client id, name, or website domain (e.g. \"exceptionalelectric.com\"). list_clients shows them." };
@@ -322,7 +350,30 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { client: clientArg, domain: { type: "string", description: "For what=audit on a site that isn't a client." }, what: { type: "string", enum: Object.keys(REFRESH_MIN_DAYS) } }, required: ["what"], additionalProperties: false },
     run: (a: Record<string, unknown>, ctx?: { baseUrl?: string | null }) => requestRefresh({ client: a.client ? String(a.client) : undefined, domain: a.domain ? String(a.domain) : undefined, what: String(a.what ?? ""), baseUrl: ctx?.baseUrl }),
   },
+  {
+    name: "add_work_log",
+    description: `Record something you (or Silverback) did for a client in the client's work log, so the team has a dated record and can send the client a PDF of it. One entry per piece of work, written for the client to read: a short title saying what was done (e.g. "Rewrote the title tags on 12 service pages") and optional details with the why and what changed. Never include fees, prices Silverback charges, or lead names/phone numbers. category is one of: ${WORK_CATEGORIES.join(", ")}. date defaults to today in the client's time zone. Saving the same date and title again updates the earlier entry instead of adding a duplicate. Set show_to_client=false for internal notes that shouldn't go in the client's PDF.`,
+    inputSchema: { type: "object", properties: {
+      client: clientArg,
+      title: { type: "string", description: "What was done, one line (under 200 characters), plain English for the client." },
+      details: { type: "string", description: "Optional: more detail, e.g. which pages, why, what to expect. Up to 4000 characters." },
+      date: { type: "string", description: "YYYY-MM-DD the work was done. Defaults to today." },
+      category: { type: "string", enum: [...WORK_CATEGORIES] },
+      url: { type: "string", description: "Optional: the page or item the work was on." },
+      show_to_client: { type: "boolean", description: "Include in the client's PDF (default true)." },
+    }, required: ["client", "title"], additionalProperties: false },
+    run: (a: Record<string, unknown>) => addWorkLog(a),
+  },
+  {
+    name: "get_work_log",
+    description: "Read a client's work log (what Silverback has already done and when, newest first), e.g. to avoid repeating work or to summarize a month. Optional from/to dates (YYYY-MM-DD, inclusive).",
+    inputSchema: { type: "object", properties: { client: clientArg, from: { type: "string" }, to: { type: "string" }, limit: { type: "integer", description: "Max entries (default 100, up to 500)." } }, required: ["client"], additionalProperties: false },
+    run: (a: Record<string, unknown>) => getWorkLog(a),
+  },
 ] as const;
+
+/** Tools that change something (everything else only reads). */
+export const WRITE_TOOLS: readonly string[] = ["request_refresh", "add_work_log"];
 
 export type ToolName = (typeof TOOLS)[number]["name"];
 

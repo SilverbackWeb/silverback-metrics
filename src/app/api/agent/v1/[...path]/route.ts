@@ -9,7 +9,7 @@ import { AgentError, TOOLS, checkAgentKey, keyFromRequest, runTool } from "@/lib
 function openapi(base: string) {
   return {
     openapi: "3.1.0",
-    info: { title: "Silverback Metrics agent API", version: "1.0.0", description: "Read Silverback clients' SEO data from the dashboard instead of running new DataForSEO checks. Use request_refresh only when data is too old." },
+    info: { title: "Silverback Metrics agent API", version: "1.0.0", description: "Read Silverback clients' SEO data from the dashboard instead of running new DataForSEO checks. Use request_refresh only when data is too old. Record finished work with add_work_log." },
     servers: [{ url: `${base}/api/agent/v1` }],
     components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
     security: [{ bearer: [] }],

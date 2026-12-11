@@ -125,3 +125,21 @@ describe("all keywords table", () => {
     expect(filterSort(rows, lost, "all", "volume", "PANEL")).toHaveLength(1);
   });
 });
+
+describe("work log input", () => {
+  it("checks dates, trims text and matches categories", async () => {
+    const { cleanEntry, normalizeCategory, parseDay, rangeLabel } = await import("@/lib/work-log");
+    expect(parseDay("2026-02-30")).toBeNull();
+    expect(parseDay("2026-12-09T10:00:00Z")).toBe("2026-12-09");
+    expect(normalizeCategory("GBP posts")).toBe("Google Business Profile");
+    expect(normalizeCategory("Blog post")).toBe("Content");
+    expect(normalizeCategory("lsa")).toBe("Google Ads");
+    expect(normalizeCategory("anything")).toBe("Other");
+    const e = cleanEntry({ day: "2026-12-01", title: "  Fixed   redirects ", url: "example.com/a", clientVisible: "on" }, "America/Chicago");
+    expect(e).toMatchObject({ day: "2026-12-01", title: "Fixed redirects", url: "https://example.com/a", clientVisible: true, details: null });
+    expect(cleanEntry({ day: "2026-12-01", title: "x", clientVisible: false }, "America/Chicago").clientVisible).toBe(false);
+    expect(cleanEntry({ day: "2026-12-01", title: "x", url: "javascript:alert(1)" }, "America/Chicago").url).toBeNull();
+    expect(() => cleanEntry({ day: "nope", title: "x" }, "America/Chicago")).toThrow();
+    expect(rangeLabel("2026-12-01", "2026-12-11")).toBe("December 1 – December 11, 2026");
+  });
+});

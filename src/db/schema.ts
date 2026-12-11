@@ -433,3 +433,24 @@ export const siteAudits = pgTable("site_audits", {
   createdAt: created(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 }, (t) => [index("site_audits_client_idx").on(t.clientId, t.createdAt), index("site_audits_domain_idx").on(t.domain, t.createdAt)]);
+
+/**
+ * What Silverback did for a client, and when: written by the team (Work log tab) or by Silverback's SEO agent
+ * (add_work_log tool). client_visible = false keeps an entry out of the PDF sent to the client.
+ * Never put fees or lead contact details here; the agent can read every entry.
+ */
+export const workLog = pgTable("work_log", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  day: date("day").notNull(), // YYYY-MM-DD, the client's local date the work was done
+  title: text("title").notNull(),
+  details: text("details"),
+  category: text("category").default("Other").notNull(),
+  url: text("url"),
+  clientVisible: boolean("client_visible").default(true).notNull(),
+  source: text("source").default("team").notNull(), // team | agent
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: created(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("work_log_client_day_idx").on(t.clientId, t.day)]);
