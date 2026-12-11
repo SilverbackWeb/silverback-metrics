@@ -8,6 +8,8 @@ import { requireClient } from "@/lib/access";
 import { MAX_PAIRS, runRankCheck, runRankedSnapshot } from "@/lib/seo";
 import { queueHeatmaps } from "@/lib/heatmap";
 import { normalizeLocation } from "@/lib/locations";
+import { requestAudit } from "@/lib/site-audit";
+import { clientDomain } from "@/lib/seo";
 
 type Back = "seo" | "local";
 const to = (clientId: string, back: Back, q = "") => `/c/${clientId}/${back === "local" ? "local" : "seo"}${q}`;
@@ -67,4 +69,15 @@ export async function runHeatmapNow(clientId: string) {
   let ok = true;
   try { await queueHeatmaps(client.id, base); } catch { ok = false; }
   redirect(to(clientId, "local", ok ? "?e=hmqueued#heatmap" : "?e=hmfail#heatmap"));
+}
+
+export async function runAuditNow(clientId: string) {
+  const { client } = await team(clientId);
+  const domain = await clientDomain(client.id, client.website);
+  if (!domain) redirect(to(clientId, "seo", "?e=audnosite#audit"));
+  const h = await headers();
+  const base = (process.env.APP_URL ?? `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`).replace(/\/$/, "");
+  // The team may re-run after a day (the agent waits 3 days); never two at once.
+  const r = await requestAudit({ clientId: client.id, domain, requestedBy: "team", minDays: 1, baseUrl: base });
+  redirect(to(clientId, "seo", r.started ? "?e=audstarted#audit" : r.audit?.status === "crawling" ? "?e=audrunning#audit" : r.audit?.status === "failed" ? "?e=audfail#audit" : "?e=audrecent#audit"));
 }

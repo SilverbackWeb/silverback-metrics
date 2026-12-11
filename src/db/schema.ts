@@ -395,3 +395,41 @@ export const aiAnswers = pgTable("ai_answers", {
   error: text("error"),
   checkedAt: timestamp("checked_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [primaryKey({ columns: [t.promptId, t.day, t.engine] }), index("ai_answers_client_day").on(t.clientId, t.day)]);
+
+// ---------- technical site audits ----------
+
+export type AuditIssue = { check: string; label: string; severity: "high" | "medium" | "low"; count: number; urls: string[] };
+export type AuditPage = { url: string; status: number | null; score: number | null; title: string | null; loadMs: number | null; issues: string[] };
+export type AuditBrokenLink = { from: string; to: string; status: number | null; type: string | null };
+export type AuditSpeed = { url: string; device: "mobile"; performance: number | null; seo: number | null; accessibility: number | null; bestPractices: number | null;
+  lcpMs: number | null; cls: number | null; tbtMs: number | null; fcpMs: number | null; speedIndexMs: number | null };
+export type AuditSummary = {
+  score: number | null; pagesCrawled: number; pagesInQueue: number; stopReason: string | null; cms: string | null; server: string | null;
+  brokenLinks: number; brokenResources: number; duplicateTitles: number; duplicateDescriptions: number; duplicateContent: number;
+  redirectLoops: number; nonIndexable: number; linksInternal: number; linksExternal: number;
+  ssl: { valid: boolean | null; expires: string | null };
+  domainChecks: Record<string, boolean>; // sitemap, robots_txt, ssl, http2, test_https_redirect, ...
+};
+
+/**
+ * One crawl of a site (DataForSEO On-Page API), monthly per client, or on request (team or the SEO agent).
+ * client_id is null for a prospect's site audited at the agent's request.
+ */
+export const siteAudits = pgTable("site_audits", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id").references(() => clients.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull(),
+  taskId: text("task_id"),
+  token: text("token").notNull(), // checked on DataForSEO's pingback
+  status: text("status").default("crawling").notNull(), // crawling | done | failed
+  maxPages: integer("max_pages").notNull(),
+  requestedBy: text("requested_by").default("schedule").notNull(), // schedule | team | agent
+  summary: jsonb("summary").$type<AuditSummary>(),
+  issues: jsonb("issues").$type<AuditIssue[]>(),
+  pages: jsonb("pages").$type<AuditPage[]>(),
+  brokenLinks: jsonb("broken_links").$type<AuditBrokenLink[]>(),
+  speed: jsonb("speed").$type<AuditSpeed>(),
+  error: text("error"),
+  createdAt: created(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+}, (t) => [index("site_audits_client_idx").on(t.clientId, t.createdAt), index("site_audits_domain_idx").on(t.domain, t.createdAt)]);
