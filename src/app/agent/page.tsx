@@ -16,7 +16,7 @@ Before any SEO audit, ranking check, keyword research or plan for a client:
 4. For a site that isn't a client (a prospect), request_refresh with domain + what=audit, then get_site_audit with that domain after 10-20 minutes.
 
 After you finish any work for a client (site changes, content, Business Profile updates, fixes from an audit):
-5. Call add_work_log once per piece of work with the client, the date, a one-line title written for the client ("Added FAQ section to the panel upgrade page") and short details (what changed and why). The team sends these to the client as a PDF, so write plainly and never include fees, prices we charge, or lead names or phone numbers. Use show_to_client=false for internal notes.
+5. Call add_work_log once per piece of work with the client, the date, a short title for the job ("Rebuilt the Washington and Union town pages"), an optional one-sentence summary of why, and items: 2-8 short checklist lines, each "what" we did (past tense, under ~12 words) with an optional short "why". The client sees a title with checkboxes, so no paragraphs. The team sends these to the client as a PDF, so write plainly and never include fees, prices we charge, or lead names or phone numbers. Use show_to_client=false for internal notes.
 6. Before starting, get_work_log shows what was already done, so you don't repeat it.`;
 
 export default async function AgentAccess() {

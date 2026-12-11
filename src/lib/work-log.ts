@@ -5,12 +5,57 @@
  */
 import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
+import type { WorkItem } from "@/db/schema";
 
 export type WorkEntry = typeof schema.workLog.$inferSelect;
+export type { WorkItem };
 
 export const WORK_CATEGORIES = ["SEO", "Content", "Website", "Google Business Profile", "Google Ads", "Technical", "Tracking & reporting", "Other"] as const;
 
-export const LIMITS = { title: 200, details: 4000, url: 500 } as const;
+export const LIMITS = { title: 200, details: 4000, url: 500, item: 200, why: 300, items: 25 } as const;
+
+const oneLine = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
+
+/**
+ * Checklist items from the agent or a form: ["Fixed X", ...] or [{ text|what, why }]. Blank ones are dropped.
+ * "Fixed X - because Y" style strings stay as they are (no guessing at the split).
+ */
+export function cleanItems(v: unknown): WorkItem[] {
+  if (!Array.isArray(v)) return [];
+  const out: WorkItem[] = [];
+  for (const raw of v) {
+    const o = (raw && typeof raw === "object" ? raw : { text: raw }) as Record<string, unknown>;
+    const text = oneLine(o.text ?? o.what ?? o.done ?? o.item).slice(0, LIMITS.item);
+    if (!text) continue;
+    const why = oneLine(o.why ?? o.reason ?? o.note).slice(0, LIMITS.why) || null;
+    out.push(why ? { text, why } : { text });
+    if (out.length >= LIMITS.items) break;
+  }
+  return out;
+}
+
+/**
+ * Splits old-style free text into a summary and checklist items: lines starting with "-", "*" or "•" become items,
+ * the rest is the summary. Text without bullets stays a summary.
+ */
+export function splitDetails(details: string | null | undefined): { summary: string | null; items: WorkItem[] } {
+  const text = (details ?? "").trim();
+  if (!text) return { summary: null, items: [] };
+  const items: WorkItem[] = [], rest: string[] = [];
+  for (const line of text.split("\n")) {
+    const m = /^\s*[-*•]\s+(.*)$/.exec(line);
+    if (m && m[1].trim()) items.push({ text: m[1].trim() });
+    else rest.push(line);
+  }
+  const summary = rest.join("\n").replace(/\n{3,}/g, "\n\n").trim() || null;
+  return { summary, items };
+}
+
+/** What to show for an entry: its checklist, or bullets pulled out of older free-text details. */
+export function entryView(e: Pick<WorkEntry, "details" | "items">) {
+  if (e.items?.length) return { summary: e.details?.trim() || null, items: e.items };
+  return splitDetails(e.details);
+}
 
 /** Today as YYYY-MM-DD in a time zone. */
 export function todayIn(tz: string, now = new Date()) {
@@ -57,7 +102,7 @@ function cleanUrl(v: unknown): string | null {
   } catch { return null; }
 }
 
-export type EntryInput = { day: unknown; title: unknown; details?: unknown; category?: unknown; url?: unknown; clientVisible?: unknown };
+export type EntryInput = { day: unknown; title: unknown; details?: unknown; items?: unknown; category?: unknown; url?: unknown; clientVisible?: unknown };
 
 /** Checks and trims an entry. Throws Error with a plain-English message when something is wrong. */
 export function cleanEntry(input: EntryInput, tz: string) {
@@ -67,10 +112,16 @@ export function cleanEntry(input: EntryInput, tz: string) {
   const day = input.day == null || input.day === "" ? todayIn(tz) : parseDay(input.day);
   if (!day) throw new Error("The date must look like 2026-12-09.");
   if (day > shiftDay(todayIn(tz), 1)) throw new Error("The date can't be in the future.");
-  const details = String(input.details ?? "").replace(/\r\n/g, "\n").trim().slice(0, LIMITS.details) || null;
+  let details = String(input.details ?? "").replace(/\r\n/g, "\n").trim().slice(0, LIMITS.details) || null;
+  let items = cleanItems(input.items);
+  if (!items.length && details) {
+    // Free text with bullet lines: keep the bullets as checklist items.
+    const split = splitDetails(details);
+    if (split.items.length) { items = cleanItems(split.items); details = split.summary; }
+  }
   const visible = input.clientVisible;
   return {
-    day, title, details, category: normalizeCategory(input.category), url: cleanUrl(input.url),
+    day, title, details, items, category: normalizeCategory(input.category), url: cleanUrl(input.url),
     clientVisible: visible === undefined || visible === null ? true : visible === true || visible === "true" || visible === "on" || visible === "1",
   };
 }

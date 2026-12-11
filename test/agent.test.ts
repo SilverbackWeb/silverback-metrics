@@ -132,9 +132,17 @@ describe("agent MCP server", () => {
     expect((await call("add_work_log", { client: "Gateway Roofing", title: "" })).isError).toBe(true);
     const log = await call("get_work_log", { client: "Gateway Roofing" });
     expect(log.structuredContent.returned).toBe(2);
-    expect(log.structuredContent.entries[1]).toMatchObject({ title: "rewrote title tags on 12 service pages", details: "Added city names to 12 pages." });
+    expect(log.structuredContent.entries[1]).toMatchObject({ title: "rewrote title tags on 12 service pages", summary: "Added city names to 12 pages." });
     expect(log.structuredContent.entries[0]).toMatchObject({ category: "Google Business Profile", showToClient: false });
     const ranged = await call("get_work_log", { client: "Gateway Roofing", from: "2026-12-01", to: "2026-12-09" });
     expect(ranged.structuredContent.returned).toBe(1);
+  });
+
+  it("saves a title with checklist items, and turns bullet text into items", async () => {
+    const r = await call("add_work_log", { client: "Gateway Roofing", title: "Rebuilt the town pages", summary: "To rank in Kirkwood.", date: "2026-12-08",
+      items: [{ what: "Fixed the map labels", why: "A dot was in the wrong town" }, { what: "  Added a 10-question FAQ " }, { what: "" }] });
+    expect(r.structuredContent.entry).toMatchObject({ summary: "To rank in Kirkwood.", items: [{ text: "Fixed the map labels", why: "A dot was in the wrong town" }, { text: "Added a 10-question FAQ" }] });
+    const b = await call("add_work_log", { client: "Gateway Roofing", title: "Cleaned up listings", date: "2026-12-08", details: "Fixed directory listings.\n\n- Bing Places verified\n- Yelp claimed" });
+    expect(b.structuredContent.entry).toMatchObject({ summary: "Fixed directory listings.", items: [{ text: "Bing Places verified" }, { text: "Yelp claimed" }] });
   });
 });

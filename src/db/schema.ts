@@ -439,12 +439,15 @@ export const siteAudits = pgTable("site_audits", {
  * (add_work_log tool). client_visible = false keeps an entry out of the PDF sent to the client.
  * Never put fees or lead contact details here; the agent can read every entry.
  */
+export type WorkItem = { text: string; why?: string | null };
+
 export const workLog = pgTable("work_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
   day: date("day").notNull(), // YYYY-MM-DD, the client's local date the work was done
   title: text("title").notNull(),
-  details: text("details"),
+  details: text("details"), // a short summary / why, shown under the title
+  items: jsonb("items").$type<WorkItem[]>().default([]).notNull(), // checklist: what we did, and why
   category: text("category").default("Other").notNull(),
   url: text("url"),
   clientVisible: boolean("client_visible").default(true).notNull(),

@@ -7,7 +7,8 @@ import { inArray } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
-import { WORK_CATEGORIES, LIMITS, addEntry, dayLabel, deleteEntry, listEntries, rangeLabel, resolveRange, shiftDay, updateEntry } from "@/lib/work-log";
+import { WORK_CATEGORIES, LIMITS, addEntry, dayLabel, deleteEntry, entryView, listEntries, rangeLabel, resolveRange, shiftDay, updateEntry } from "@/lib/work-log";
+import { WorkChecklist } from "@/components/WorkLog";
 import { shiftMonth } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -16,6 +17,7 @@ type Range = { from: string; to: string };
 const back = (clientId: string, r: Range, extra = "") => `/c/${clientId}/log?from=${r.from}&to=${r.to}${extra}`;
 const fields = (form: FormData) => ({
   day: form.get("day"), title: form.get("title"), details: form.get("details"), category: form.get("category"), url: form.get("url"),
+  items: Array.from({ length: LIMITS.items }, (_, i) => ({ text: form.get(`item_${i}`), why: form.get(`why_${i}`) })),
   clientVisible: form.get("visible") === "on",
 });
 
@@ -46,14 +48,26 @@ async function deleteAction(clientId: string, id: string, r: Range) {
 }
 
 function EntryFields({ e, today }: { e?: typeof schema.workLog.$inferSelect; today: string }) {
+  const view = e ? entryView(e) : { summary: null, items: [] };
+  const rows = [...view.items, ...Array.from({ length: Math.max(e ? 2 : 4, 5 - view.items.length) }, () => ({ text: "", why: "" }))].slice(0, LIMITS.items);
   return (
     <>
       <div className="formgrid">
         <label className="field">Date<input type="date" name="day" required defaultValue={e?.day ?? today} max={today} /></label>
         <label className="field">Type of work<select name="category" defaultValue={e?.category ?? "SEO"}>{WORK_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
       </div>
-      <label className="field">What was done<input name="title" required maxLength={LIMITS.title} defaultValue={e?.title ?? ""} placeholder="e.g. Rewrote the title tags on 12 service pages" /></label>
-      <label className="field">Details (optional)<textarea name="details" rows={3} maxLength={LIMITS.details} defaultValue={e?.details ?? ""} placeholder="Which pages, why, what to expect." /></label>
+      <label className="field">Title<input name="title" required maxLength={LIMITS.title} defaultValue={e?.title ?? ""} placeholder="e.g. Rebuilt the Washington and Union town pages" /></label>
+      <label className="field">Why (optional, one sentence)<input name="details" maxLength={600} defaultValue={view.summary ?? ""} placeholder="e.g. To rank for roofing searches in Washington and Union" /></label>
+      <div className="wl-rows">
+        <div className="wl-row head"><span>What we did</span><span>Why (optional)</span></div>
+        {rows.map((it, i) => (
+          <div className="wl-row" key={i}>
+            <input name={`item_${i}`} maxLength={LIMITS.item} defaultValue={it.text} placeholder={i === 0 ? "e.g. Fixed the service-area map labels" : ""} aria-label={`Item ${i + 1}`} />
+            <input name={`why_${i}`} maxLength={LIMITS.why} defaultValue={it.why ?? ""} placeholder={i === 0 ? "e.g. A dot labeled Washington was at Union" : ""} aria-label={`Why, item ${i + 1}`} />
+          </div>
+        ))}
+        <span className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Each line shows as a checked box. Leave extra lines blank; save and edit to add more.</span>
+      </div>
       <label className="field">Link (optional)<input name="url" maxLength={LIMITS.url} defaultValue={e?.url ?? ""} placeholder="https://..." /></label>
       <label className="filters" style={{ fontSize: 14 }}><input type="checkbox" name="visible" defaultChecked={e ? e.clientVisible : true} /> Show in the client&apos;s PDF</label>
     </>
@@ -99,44 +113,48 @@ export default async function WorkLog({ params, searchParams }: { params: Promis
       </section>
 
       <section className="panel">
-        <div className="ph"><h2>Add an entry</h2></div>
         {sp.e && <p className="err">{sp.e}</p>}
         {sp.saved && <p className="vsub" style={{ margin: 0 }}>Saved.</p>}
-        <form action={addAction.bind(null, client.id, range)} style={{ display: "grid", gap: 10 }}>
+        <details open={!!sp.e}>
+          <summary className="ph" style={{ cursor: "pointer" }}><h2>+ Add an entry</h2><span>a title, then a checklist of what we did and why</span></summary>
+        <form action={addAction.bind(null, client.id, range)} style={{ display: "grid", gap: 10, marginTop: 10 }}>
           <EntryFields today={r.today} />
           <div><SubmitButton className="btn" type="submit">Add to log</SubmitButton></div>
         </form>
+        </details>
       </section>
 
       <section className="panel">
         <div className="ph"><h2>{rangeLabel(r.from, r.to)}</h2><span>{rows.length} entr{rows.length === 1 ? "y" : "ies"}</span></div>
         {rows.length === 0 ? <p className="empty">Nothing logged in this range yet.</p> : (
-          <div className="tbl"><table>
-            <thead><tr><th>Date</th><th>Type</th><th>What was done</th><th>Added by</th></tr></thead>
-            <tbody>{rows.map((e) => (
-              <tr key={e.id}>
-                <td style={{ whiteSpace: "nowrap", verticalAlign: "top" }}>{dayLabel(e.day)}</td>
-                <td style={{ verticalAlign: "top" }}>{e.category}</td>
-                <td style={{ verticalAlign: "top" }}>
-                  <b>{e.title}</b>{!e.clientVisible && <span className="st lost" style={{ marginLeft: 8 }}>internal</span>}
-                  {e.details && <div className="vsub" style={{ margin: "4px 0 0", whiteSpace: "pre-wrap" }}>{e.details}</div>}
-                  {e.url && <div style={{ fontSize: 12.5, overflowWrap: "anywhere" }}><a href={e.url} target="_blank" rel="noreferrer">{e.url}</a></div>}
-                  <details style={{ marginTop: 6 }}>
-                    <summary style={{ cursor: "pointer", fontSize: 13 }}>Edit</summary>
-                    <form action={editAction.bind(null, client.id, e.id, range)} className="edit" style={{ marginTop: 6 }}>
-                      <EntryFields e={e} today={r.today} />
-                      <div className="filters">
-                        <SubmitButton className="btn" type="submit">Save</SubmitButton>
-                        <SubmitButton className="btn ghost" type="submit" formAction={deleteAction.bind(null, client.id, e.id, range)}>Delete entry</SubmitButton>
-                      </div>
-                    </form>
-                  </details>
-                </td>
-                <td style={{ verticalAlign: "top", whiteSpace: "nowrap", fontSize: 13 }}>{e.source === "agent" ? "SEO agent" : (who(e.createdBy) ?? "Team")}
-                  {e.updatedBy && e.updatedBy !== e.createdBy && <div className="vsub" style={{ margin: 0, fontSize: 12 }}>edited by {who(e.updatedBy) ?? "team"}</div>}</td>
-              </tr>
-            ))}</tbody>
-          </table></div>
+          <div className="wl">
+            {rows.map((e) => {
+              const v = entryView(e);
+              return (
+                <details className="wl-entry" key={e.id}>
+                  <summary>
+                    <span className="wl-chev" aria-hidden="true">›</span>
+                    <span className="wl-title"><b>{e.title}</b>{!e.clientVisible && <span className="st lost">internal</span>}</span>
+                    <span className="wl-meta"><span className="wl-tag">{e.category}</span><span>{dayLabel(e.day)}</span>{v.items.length > 0 && <span>{v.items.length} item{v.items.length === 1 ? "" : "s"}</span>}</span>
+                  </summary>
+                  <WorkChecklist summary={v.summary} items={v.items} url={e.url} />
+                  <div className="wl-foot">
+                    <span>Added by {e.source === "agent" ? "SEO agent" : (who(e.createdBy) ?? "Team")}{e.updatedBy && e.updatedBy !== e.createdBy ? `, edited by ${who(e.updatedBy) ?? "team"}` : ""}</span>
+                    <details>
+                      <summary>Edit</summary>
+                      <form action={editAction.bind(null, client.id, e.id, range)} className="edit" style={{ marginTop: 6 }}>
+                        <EntryFields e={e} today={r.today} />
+                        <div className="filters">
+                          <SubmitButton className="btn" type="submit">Save</SubmitButton>
+                          <SubmitButton className="btn ghost" type="submit" formAction={deleteAction.bind(null, client.id, e.id, range)}>Delete entry</SubmitButton>
+                        </div>
+                      </form>
+                    </details>
+                  </div>
+                </details>
+              );
+            })}
+          </div>
         )}
       </section>
     </ClientShell>
