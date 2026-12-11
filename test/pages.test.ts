@@ -110,6 +110,30 @@ describe("cost and return", () => {
   });
 });
 
+describe("work log", () => {
+  it("the team adds, edits and prints entries; the PDF leaves out internal ones", async () => {
+    await as(agencyId, "Mike", true);
+    const db = holder.db!;
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    await db.insert(schema.workLog).values([
+      { clientId: gateway, day: today, title: "Fixed 3 broken links", category: "Technical", source: "agent" },
+      { clientId: gateway, day: today, title: "Internal: check retainer invoice", clientVisible: false },
+      { clientId: other, day: today, title: "Other client's work" },
+    ]);
+    const p = { params: Promise.resolve({ clientId: gateway }), searchParams: Promise.resolve({}) };
+    const page = (await render((await import("@/app/c/[clientId]/log/page")).default(p))).replace(/<!-- -->/g, "");
+    expect(page).toContain("Fixed 3 broken links");
+    expect(page).toContain("SEO agent");
+    expect(page).toContain("Download PDF");
+    expect(page).not.toContain("Other client's work");
+    const pdf = (await render((await import("@/app/c/[clientId]/log/pdf/page")).default(p))).replace(/<!-- -->/g, "");
+    expect(pdf).toContain("Work completed");
+    expect(pdf).toContain("Fixed 3 broken links");
+    expect(pdf).not.toContain("retainer");
+    expect(pdf).not.toContain("SEO agent");
+  });
+});
+
 describe("pages as a client owner", () => {
   it("goes straight to their own dashboard and cannot open another client", async () => {
     await as(ownerId, "Dana Keller", false);
@@ -118,9 +142,12 @@ describe("pages as a client owner", () => {
     const p = (id: string) => ({ params: Promise.resolve({ clientId: id }), searchParams: Promise.resolve({}) });
     await expect(render((await import("@/app/c/[clientId]/page")).default(p(other)))).rejects.toThrow("NOT_FOUND");
     await expect(render((await import("@/app/c/[clientId]/setup/page")).default(p(gateway)))).rejects.toThrow("NOT_FOUND");
+    await expect(render((await import("@/app/c/[clientId]/log/page")).default(p(gateway)))).rejects.toThrow("NOT_FOUND");
+    await expect(render((await import("@/app/c/[clientId]/log/pdf/page")).default(p(gateway)))).rejects.toThrow("NOT_FOUND");
     const ld = await render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: gateway, leadId }) }));
     expect(ld).toContain('name="sale"');
     expect(ld).not.toContain("Setup");
+    expect(ld).not.toContain("Work log");
   });
   it("cannot open a lead through another client's URL", async () => {
     await as(agencyId, "Mike", true);

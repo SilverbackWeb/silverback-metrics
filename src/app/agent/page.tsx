@@ -13,7 +13,11 @@ Before any SEO audit, ranking check, keyword research or plan for a client:
 1. Call list_clients to find the client, then get_seo_report (and get_site_audit / get_ranked_keywords for detail).
 2. Use that data. Do NOT run your own DataForSEO or crawl for data the connector already has.
 3. Only if a part is too old for the task (check "freshness"), call request_refresh with what = rankings, keywords, ai_visibility or audit. If it says the data is recent, use what's there.
-4. For a site that isn't a client (a prospect), request_refresh with domain + what=audit, then get_site_audit with that domain after 10-20 minutes.`;
+4. For a site that isn't a client (a prospect), request_refresh with domain + what=audit, then get_site_audit with that domain after 10-20 minutes.
+
+After you finish any work for a client (site changes, content, Business Profile updates, fixes from an audit):
+5. Call add_work_log once per piece of work with the client, the date, a one-line title written for the client ("Added FAQ section to the panel upgrade page") and short details (what changed and why). The team sends these to the client as a PDF, so write plainly and never include fees, prices we charge, or lead names or phone numbers. Use show_to_client=false for internal notes.
+6. Before starting, get_work_log shows what was already done, so you don't repeat it.`;
 
 export default async function AgentAccess() {
   const user = await requireAgency();
@@ -24,13 +28,16 @@ export default async function AgentAccess() {
   const recent = await db.select({ a: schema.siteAudits, name: schema.clients.name }).from(schema.siteAudits)
     .leftJoin(schema.clients, eq(schema.siteAudits.clientId, schema.clients.id))
     .where(eq(schema.siteAudits.requestedBy, "agent")).orderBy(desc(schema.siteAudits.createdAt)).limit(10);
+  const logged = await db.select({ e: schema.workLog, name: schema.clients.name }).from(schema.workLog)
+    .innerJoin(schema.clients, eq(schema.workLog.clientId, schema.clients.id))
+    .where(eq(schema.workLog.source, "agent")).orderBy(desc(schema.workLog.createdAt)).limit(10);
   const when = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
   return (
     <>
       <Header title="Silverback Metrics" sub="Agent access" initials="SB" right={<Link className="pill" href="/">All clients</Link>} />
       <main className="gut"><div className="wrap view">
-        <div><h1 className="vt">Agent access</h1><p className="vsub">Let Silverback&apos;s own AI agents (like the Grok SEO agent) read every client&apos;s SEO data from here, so they don&apos;t pay for a second audit or ranking check. Team only. Never shows lead contact details or Silverback&apos;s fees.</p></div>
+        <div><h1 className="vt">Agent access</h1><p className="vsub">Let Silverback&apos;s own AI agents (like the Grok SEO agent) read every client&apos;s SEO data from here, so they don&apos;t pay for a second audit or ranking check, and record the work they do in each client&apos;s work log. Team only. Never shows lead contact details or Silverback&apos;s fees.</p></div>
 
         {!ready ? <section className="panel"><p className="err">The agent key isn&apos;t set yet (Worker secret AGENT_API_KEY).</p></section> : (<>
           <section className="panel">
@@ -52,6 +59,14 @@ export default async function AgentAccess() {
             <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Plain HTTP instead of MCP: <code>POST {base}/api/agent/v1/&lt;tool&gt;</code> with the same Bearer key and JSON arguments. OpenAPI spec: <a href={`${base}/api/agent/v1/openapi.json`}>{base}/api/agent/v1/openapi.json</a>.</p>
           </section>
         </>)}
+
+        <section className="panel">
+          <div className="ph"><h2>Work the agent logged</h2><span>latest 10 · each client&apos;s Work log tab has the full list</span></div>
+          {logged.length === 0 ? <p className="empty">None yet.</p> : (
+            <div className="tbl"><table><thead><tr><th>Client</th><th>Date</th><th>What was done</th></tr></thead>
+              <tbody>{logged.map(({ e, name }) => <tr key={e.id}><td><Link href={`/c/${e.clientId}/log`}>{name}</Link></td><td style={{ whiteSpace: "nowrap" }}>{e.day}</td><td>{e.title}</td></tr>)}</tbody></table></div>
+          )}
+        </section>
 
         <section className="panel">
           <div className="ph"><h2>Audits the agent asked for</h2><span>latest 10</span></div>

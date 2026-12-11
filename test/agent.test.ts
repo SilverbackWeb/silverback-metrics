@@ -66,7 +66,9 @@ describe("agent MCP server", () => {
     expect(init.result.capabilities.tools).toBeTruthy();
     expect((await rpc({ jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
     const list = await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_clients", "get_seo_report", "get_ranked_keywords", "get_site_audit", "request_refresh"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_clients", "get_seo_report", "get_ranked_keywords", "get_site_audit", "request_refresh", "add_work_log", "get_work_log"]);
+    const hint = (n: string) => list.result.tools.find((t: { name: string }) => t.name === n).annotations.readOnlyHint;
+    expect([hint("get_work_log"), hint("add_work_log"), hint("request_refresh")]).toEqual([true, false, false]);
   });
 
   it("lists clients and finds one by name or domain", async () => {
@@ -116,5 +118,23 @@ describe("agent MCP server", () => {
     const ok = await POST(new Request("https://metrics.test/api/agent/v1/get_site_audit", { method: "POST", headers: { authorization: `Bearer ${KEY}` }, body: JSON.stringify({ client: "gateway" }) }), ctx(["get_site_audit"]));
     expect(ok.status).toBe(200);
     expect((await ok.json()).latest.summary.score).toBe(88);
+  });
+
+  it("adds work log entries without duplicates and reads them back", async () => {
+    const a = await call("add_work_log", { client: "gatewayroofingstl.com", title: "Rewrote title tags on 12 service pages", details: "Added city names.", date: "2026-12-09", category: "on-page seo" });
+    expect(a.isError).toBe(false);
+    expect(a.structuredContent).toMatchObject({ client: "Gateway Roofing", updatedExisting: false, entry: { date: "2026-12-09", category: "SEO", showToClient: true, addedBy: "agent" } });
+    const again = await call("add_work_log", { client: "Gateway Roofing", title: "rewrote title tags on 12 service pages", details: "Added city names to 12 pages.", date: "2026-12-09" });
+    expect(again.structuredContent.updatedExisting).toBe(true);
+    await call("add_work_log", { client: "Gateway Roofing", title: "Checked GBP categories", category: "gbp", show_to_client: false });
+    const bad = await call("add_work_log", { client: "Gateway Roofing", title: "Future work", date: "2999-01-01" });
+    expect(bad.isError).toBe(true);
+    expect((await call("add_work_log", { client: "Gateway Roofing", title: "" })).isError).toBe(true);
+    const log = await call("get_work_log", { client: "Gateway Roofing" });
+    expect(log.structuredContent.returned).toBe(2);
+    expect(log.structuredContent.entries[1]).toMatchObject({ title: "rewrote title tags on 12 service pages", details: "Added city names to 12 pages." });
+    expect(log.structuredContent.entries[0]).toMatchObject({ category: "Google Business Profile", showToClient: false });
+    const ranged = await call("get_work_log", { client: "Gateway Roofing", from: "2026-12-01", to: "2026-12-09" });
+    expect(ranged.structuredContent.returned).toBe(1);
   });
 });

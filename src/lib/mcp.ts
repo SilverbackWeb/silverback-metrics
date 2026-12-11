@@ -2,13 +2,14 @@
  * A small stateless MCP server (Streamable HTTP transport, JSON responses, no sessions) over the agent tools.
  * Spec: https://modelcontextprotocol.io/specification/2025-06-18/basic/transports
  */
-import { AgentError, TOOLS, runTool } from "./agent";
+import { AgentError, TOOLS, WRITE_TOOLS, runTool } from "./agent";
 
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 
 const INSTRUCTIONS = "Silverback Metrics: the SEO data Silverback already collects for its clients (rankings, ranked keywords, Search Console, GA4, Maps heat maps, AI visibility, technical site audits). " +
-  "Read existing data first (list_clients, get_seo_report, get_ranked_keywords, get_site_audit) and only call request_refresh when the data is too old for the task, so nothing is paid for twice.";
+  "Read existing data first (list_clients, get_seo_report, get_ranked_keywords, get_site_audit) and only call request_refresh when the data is too old for the task, so nothing is paid for twice. " +
+  "After you finish work for a client, record it with add_work_log (one entry per piece of work, written for the client); get_work_log shows what was already done.";
 
 async function handleOne(msg: Rpc, baseUrl: string): Promise<object | null> {
   const id = msg.id ?? null;
@@ -28,7 +29,7 @@ async function handleOne(msg: Rpc, baseUrl: string): Promise<object | null> {
     }
     case "ping": return ok({});
     case "tools/list":
-      return ok({ tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: t.name !== "request_refresh", openWorldHint: false } })) });
+      return ok({ tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: !WRITE_TOOLS.includes(t.name), openWorldHint: false } })) });
     case "tools/call": {
       const name = String(msg.params?.name ?? "");
       if (!TOOLS.some((t) => t.name === name)) return fail(-32602, `Unknown tool: ${name}`);
