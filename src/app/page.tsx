@@ -47,7 +47,7 @@ export default async function Home() {
   return (
     <>
       <Header title="Silverback Metrics" sub={user.isAgency ? "All clients" : "Your businesses"} initials="SB"
-        right={user.isAgency ? <Link className="pill" href="/clients/new">+ New client</Link> : undefined} />
+        right={user.isAgency ? <><Link className="pill" href="/agent">Agent access</Link><Link className="pill" href="/clients/new">+ New client</Link></> : undefined} />
       <main className="gut"><div className="wrap view">
         <div><h1 className="vt">Clients</h1><p className="vsub">Leads in {monthLabel(ym)}, and whether each site's tracking is reporting in.</p></div>
         <section className="panel">

@@ -12,5 +12,5 @@ export async function middleware(req: NextRequest) {
 
 // Public: login, first-time setup, the tracking snippet and its endpoints, webhooks and cron.
 export const config = {
-  matcher: ["/((?!login|setup|t\\.js|api/collect|api/ingest|api/cron|_next|favicon.ico|icon.png|apple-icon.png).*)"],
+  matcher: ["/((?!login|setup|t\\.js|api/collect|api/ingest|api/cron|api/agent|_next|favicon.ico|icon.png|apple-icon.png).*)"],
 };
