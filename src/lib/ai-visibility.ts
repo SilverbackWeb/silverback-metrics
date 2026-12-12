@@ -45,19 +45,23 @@ export const AI_ENGINES: AiEngine[] = [
  * skipping previews and "lite", newest version first.
  */
 export function pickModel(models: Json[], engine: string): string | null {
-  const ok = models.filter((m) => m?.web_search_supported && typeof m.model_name === "string" && !m.reasoning && !/preview|lite|latest|-\d{3}$|\d{4}-\d{2}-\d{2}/.test(m.model_name));
+  // Newer models (Gemini 2.5 and later) are all "reasoning" models, so those are allowed; plain ones win a tie.
+  const ok = models.filter((m) => m?.web_search_supported && typeof m.model_name === "string" && !/preview|lite|latest|-\d{3}$|\d{4}-\d{2}-\d{2}/.test(m.model_name));
   const want = engine === "gemini" ? /flash/ : engine === "chatgpt" ? /mini/ : /^sonar$|sonar/;
   const ver = (n: string) => Number((n.match(/(\d+(?:\.\d+)?)/) ?? [0, 0])[1]);
-  const ranked = [...ok].sort((a, b) => Number(want.test(b.model_name)) - Number(want.test(a.model_name)) || ver(b.model_name) - ver(a.model_name));
+  const ranked = [...ok].sort((a, b) => Number(want.test(b.model_name)) - Number(want.test(a.model_name)) || ver(b.model_name) - ver(a.model_name) || Number(!!a.reasoning) - Number(!!b.reasoning));
   return ranked[0]?.model_name ?? null;
 }
 
 async function currentModel(engine: AiEngine): Promise<string | null> {
   const login = process.env.DATAFORSEO_LOGIN, pw = process.env.DATAFORSEO_PASSWORD;
   const res = await fetch(`https://api.dataforseo.com/v3/${engine.path.replace(/\/live$/, "/models")}`, { headers: { authorization: `Basic ${btoa(`${login}:${pw}`)}` } });
-  if (!res.ok) return null;
+  if (!res.ok) { console.error(`AI check: ${engine.key} models list HTTP ${res.status}`); return null; }
   const body = (await res.json()) as Json;
-  return pickModel((body.tasks?.[0]?.result ?? []) as Json[], engine.key);
+  const list = (body.tasks?.[0]?.result ?? []) as Json[];
+  const picked = pickModel(list, engine.key);
+  console.log(`AI check: ${engine.key} model fallback picked ${picked ?? "nothing"} from ${list.length} models`, list.map((m) => `${m.model_name}${m.web_search_supported ? "" : "(no search)"}${m.reasoning ? "(r)" : ""}`).join(", ").slice(0, 1500));
+  return picked;
 }
 
 export const engineLabel = (k: string) => AI_ENGINES.find((e) => e.key === k)?.label ?? k;
@@ -213,7 +217,7 @@ export async function runAiCheck(clientId: string) {
       if (m !== undefined || !/model_name/i.test((x as Error).message)) throw x;
       if (!models.has(e.key)) models.set(e.key, currentModel(e).catch(() => null));
       const next = await models.get(e.key)!;
-      if (!next) throw x;
+      if (!next) throw new Error(`${(x as Error).message} (no current ${e.label} model with web search found to switch to)`);
       return dfsPost(e.path, e.task(prompt, next));
     }
   };
