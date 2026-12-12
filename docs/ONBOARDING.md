@@ -31,7 +31,8 @@ You'll need: the client's WordPress login, access to their Google Business Profi
   - [ ] Add a field, type **Hidden**. On its **Advanced** tab, set **ID** to `sb_data`.
   - [ ] **Actions After Submit → add Webhook.** Paste the webhook URL. Turn on **Advanced Data**.
   - [ ] Keep the **Email** action so the client still gets the normal notification.
-- [ ] Prefer Elementor forms. If the site keeps a **Jotform** embed: add the generic form webhook URL in Jotform (Settings → Integrations → WebHooks) and a Hidden field with unique name `sb_vid`. The snippet passes the visitor ID and UTMs into the Jotform iframe. GHL iframes can't be tracked yet.
+- [ ] Prefer Elementor forms. If the site keeps a **Jotform** embed: add the generic form webhook URL in Jotform (Settings → Integrations → WebHooks) and a Hidden field with unique name `sb_vid`. The snippet passes the visitor ID and UTMs into the Jotform iframe.
+- [ ] If the site uses **GoHighLevel** forms: in GHL add a contact custom field `sb_vid` (Single line, query key `sb_vid`) and add it as a Hidden field on every form. Make one workflow: trigger **Form Submitted** with no filter, action **Webhook** (POST) to the generic form webhook URL, and turn on **Allow re-entry**. The snippet passes the visitor ID and UTMs into every GHL form iframe; GHL's own attribution is the fallback.
 - [ ] If the client runs **Google Ads lead forms**: Google Ads → Assets → Lead form → open the form → Lead delivery → Webhook integration. Paste the Google Ads lead form URL and key from the Setup tab, then click Send test data. The test lead appears under Leads as spam ("Google Ads test lead"). Answers to a question with "budget" in it show as a Budget column on the Leads tab, with a "Hide budgets under $40k" filter.
 - [ ] Clear any cache plugin and CDN cache.
 

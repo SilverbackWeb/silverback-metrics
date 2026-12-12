@@ -162,6 +162,60 @@ describe("Jotform webhook", () => {
   });
 });
 
+describe("GoHighLevel webhook", () => {
+  const post = async (body: object) => {
+    const { POST } = await import("@/app/api/ingest/form/[siteKey]/route");
+    const req = new Request("https://metrics.test/api/ingest/form/gw7k2q?token=secret-token", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+    return POST(req, { params: Promise.resolve({ siteKey: "gw7k2q" }) });
+  };
+  // The shape GHL's standard workflow Webhook action posts for a "Form Submitted" trigger.
+  const ghl = (extra: object = {}, contactExtra: object = {}) => ({
+    contact_id: "c123", first_name: "Dana", last_name: "Hardy", full_name: "Dana Hardy", email: "dana@example.com", phone: "+13145550199",
+    tags: "website lead", country: "US", timezone: "America/Chicago", date_created: "2026-12-12T17:00:00.000Z", contact_source: "Contact Us",
+    full_address: "", contact_type: "lead", "Project Details": "Need a structural inspection", "Property Type": "Residential",
+    location: { name: "Hardy Engineers", address: "1 Oak St", city: "St. Louis", state: "MO", id: "loc1" },
+    workflow: { id: "wf1", name: "All forms to Silverback Metrics" }, triggerData: {}, customData: {},
+    contact: {
+      attributionSource: { sessionSource: "Paid Search", url: "https://hardyengineers.test/contact?gclid=GHL1&utm_source=google&utm_medium=cpc", utmSource: "google", utmMedium: "cpc", gclid: "GHL1" },
+      lastAttributionSource: { sessionSource: "Paid Search", url: "https://hardyengineers.test/contact?gclid=GHL1&utm_source=google&utm_medium=cpc", utmSource: "google", utmMedium: "cpc", gclid: "GHL1" },
+      ...contactExtra,
+    },
+    ...extra,
+  });
+
+  it("reads the contact, its answers and GHL's own attribution", async () => {
+    const res = await post(ghl());
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const [lead] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(lead).toMatchObject({ name: "Dana Hardy", email: "dana@example.com", phone: "+13145550199", message: "Need a structural inspection",
+      formName: "GoHighLevel form (/contact)", pageUrl: "https://hardyengineers.test/contact?gclid=GHL1&utm_source=google&utm_medium=cpc",
+      channel: "google_ads", gclid: "GHL1", visitorId: null, status: "new" });
+    const labels = ((lead.raw as { fields: { label: string }[] }).fields).map((f) => f.label);
+    expect(labels).toContain("Property Type");
+    expect(labels).not.toContain("contact_id");
+    expect(labels).not.toContain("name"); // the location's name must not leak in as the lead's name
+  });
+
+  it("prefers the visitor ID the snippet passed into the iframe", async () => {
+    const { id } = await (await post(ghl({ sb_vid: VID }, { attributionSource: {}, lastAttributionSource: { url: "https://hardyengineers.test/contact", sessionSource: "Direct traffic" } }))).json();
+    const [lead] = await holder.db!.select().from(schema.leads).where(eq(schema.leads.id, id));
+    expect(lead).toMatchObject({ visitorId: VID, channel: "google_ads", gclid: "G1" });
+  });
+
+  it("finds sb_vid by a looser field name and from Custom Data", async () => {
+    const { parseGoHighLevel } = await import("@/lib/gohighlevel");
+    expect(parseGoHighLevel(ghl({ "SB VID": VID })).fields.sb_vid).toBe(VID);
+    expect(parseGoHighLevel(ghl({ customData: { sb_vid: VID, form: "Free Quote" } }))).toMatchObject({ fields: { sb_vid: VID }, formName: "Free Quote" });
+  });
+
+  it("does not mistake other JSON posts for GoHighLevel", async () => {
+    const { isGoHighLevel } = await import("@/lib/gohighlevel");
+    expect(isGoHighLevel({ name: "A", email: "a@b.co", sb_data: "{}" })).toBe(false);
+    expect(isGoHighLevel(ghl())).toBe(true);
+  });
+});
+
 describe("phone clicks", () => {
   it("counts a visitor's taps once a day, by their latest source", async () => {
     const { POST } = await import("@/app/api/collect/route");

@@ -296,6 +296,8 @@ export default async function Setup({ params, searchParams }: { params: Promise<
               <pre className="snip">{callHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>5. If the site uses a <b>Jotform</b> embed: in Jotform go to <b>Settings → Integrations → WebHooks</b> and add the URL below. For full tracking, add a <b>Hidden</b> field whose unique name is <b>sb_vid</b> (Jotform&apos;s own utm_source, gclid, landing_page and referrer hidden fields are also read).</p>
               <pre className="snip">{formHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>5b. If the site uses <b>GoHighLevel</b> forms: in GoHighLevel add a contact custom field <b>sb_vid</b> (Single line, query key <b>sb_vid</b>) and add it to every form as a <b>Hidden</b> field. Then make one workflow: trigger <b>Form Submitted</b> (no filter, so it covers every form), action <b>Webhook</b> (POST) with the URL below, and turn on <b>Allow re-entry</b> in the workflow settings so repeat visitors are tracked too. Publish it.</p>
+              <pre className="snip">{formHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>6. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
               <pre className="snip">{formHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>7. If the client runs <b>Google Ads lead forms</b>: in Google Ads go to <b>Assets → Lead form</b>, open the form, then <b>Lead delivery → Webhook integration</b>. Paste this as the <b>Webhook URL</b>:</p>

@@ -57,4 +57,21 @@ describe("t.js", () => {
     const field = document.querySelector<HTMLInputElement>('input[name="form_fields[sb_data]"]')!;
     expect(JSON.parse(field.value).lt.utm_source).toBe("test");
   });
+  it("passes the visitor ID and UTMs into GoHighLevel and Jotform iframes, and leaves other iframes alone", () => {
+    document.body.innerHTML = `
+      <iframe id="ghl" src="https://api.leadconnectorhq.com/widget/form/AbC123"></iframe>
+      <iframe id="wl" src="https://link.agency.example/widget/survey/Xyz9?x=1"></iframe>
+      <iframe id="jf" src="https://form.jotform.com/260186587514060"></iframe>
+      <iframe id="yt" src="https://www.youtube.com/embed/abc"></iframe>`;
+    runSnippet("/contact?utm_source=google&utm_medium=cpc&gclid=G9", "https://www.google.com/");
+    const u = (id: string) => new URL((document.getElementById(id) as HTMLIFrameElement).src);
+    const vid = JSON.parse(localStorage.getItem("_sbm")!).vid;
+    for (const id of ["ghl", "wl", "jf"]) {
+      expect(u(id).searchParams.get("sb_vid")).toBe(vid);
+      expect(u(id).searchParams.get("utm_source")).toBe("google");
+      expect(u(id).searchParams.get("gclid")).toBe("G9");
+    }
+    expect(u("wl").searchParams.get("x")).toBe("1");
+    expect(u("yt").searchParams.get("sb_vid")).toBeNull();
+  });
 });
