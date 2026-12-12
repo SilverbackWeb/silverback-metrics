@@ -118,6 +118,8 @@ describe("retired model names", () => {
       { model_name: "gemini-3.5-flash-nosearch", web_search_supported: false },
     ];
     expect(pickModel(gem, "gemini")).toBe("gemini-3-flash");
+    // Current Gemini models are all reasoning models: still pick one.
+    expect(pickModel([{ model_name: "gemini-3-flash", reasoning: true, web_search_supported: true }, { model_name: "gemini-3-pro", reasoning: true, web_search_supported: true }], "gemini")).toBe("gemini-3-flash");
     expect(pickModel([{ model_name: "gpt-5", web_search_supported: true }, { model_name: "gpt-5-mini", web_search_supported: true }, { model_name: "gpt-5-mini-2025-08-07", web_search_supported: true }], "chatgpt")).toBe("gpt-5-mini");
     expect(pickModel([], "perplexity")).toBeNull();
   });
