@@ -12,7 +12,7 @@ export function appBaseUrl(req: Request) {
   return (process.env.APP_URL || new URL(req.url).origin).replace(/\/$/, "");
 }
 
-export async function saveFormLead(site: Site, body: ParsedLead, source: string, appUrl: string) {
+export async function saveFormLead(site: Site, body: ParsedLead, source: string, appUrl: string, opts: { externalId?: string } = {}) {
   // If the form's sb_data value didn't come through, fall back to the snippet's own copy of the submission.
   if (!body.attribution) body.attribution = await withRetry(() => attributionFromBeacon(site.id, body)).catch(() => null);
   const attr = body.attribution;
@@ -27,6 +27,7 @@ export async function saveFormLead(site: Site, body: ParsedLead, source: string,
     visitorId: attr?.vid || null,
     type: "form",
     source,
+    externalId: opts.externalId ?? null,
     status: spam.score >= 2 ? "spam" : "new",
     spamReasons: spam.reasons.length ? spam.reasons : null,
     name: body.name, email: body.email, phone: body.phone, message: body.message,
@@ -42,9 +43,10 @@ export async function saveFormLead(site: Site, body: ParsedLead, source: string,
     lastTouch: attr?.lt ?? null,
     valueCents: client?.defaultFormValueCents || null,
     raw: { fields: body.fields, remoteIp: body.remoteIp, userAgent: body.userAgent, formId: body.formId },
-  }).returning());
+  }).onConflictDoNothing().returning());
 
-  if (client) await sendLeadAlert(client, lead, appUrl);
+  // lead is undefined when this externalId was already saved (a repeat delivery).
+  if (lead && client) await sendLeadAlert(client, lead, appUrl);
   return lead;
 }
 

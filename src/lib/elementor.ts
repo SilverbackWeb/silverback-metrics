@@ -78,6 +78,11 @@ export function parseElementor(input: URLSearchParams | Record<string, unknown>)
     lead.fields.find((f) => parseSbData(f.value) !== null);
   if (sbField) lead.attribution = parseSbData(sbField.value);
 
+  return deriveContact(lead, sbField);
+}
+
+/** Pick name, email, phone and message out of a lead's fields (by type and label). */
+export function deriveContact(lead: ParsedLead, sbField?: ParsedField): ParsedLead {
   const visible = lead.fields.filter((f) => f !== sbField && f.type !== "hidden");
   const key = (f: ParsedField) => `${f.id} ${f.label ?? ""}`.toLowerCase();
 

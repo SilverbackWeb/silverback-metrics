@@ -162,6 +162,43 @@ describe("Jotform webhook", () => {
   });
 });
 
+describe("mHelpDesk iframe leads (embed_lead beacon)", () => {
+  const mhdFields = [
+    { id: "ctlFirstname", label: "First Name", type: "text", value: "Pat" },
+    { id: "ctlLastname", label: "Last Name", type: "text", value: "Jones" },
+    { id: "ctlEmail", label: "Email", type: "email", value: "pat@example.com" },
+    { id: "ctlPhone", label: "Primary Phone", type: "tel", value: "(636) 555-0100" },
+    { id: "ddlTicketType", label: "Request Type", type: "select", value: "1. Residential" },
+    { id: "ctlSummary", label: "Job Description", type: "textarea", value: "Sunken driveway slab" },
+    { id: "ID548187", label: "Address", type: "textarea", value: "1 Main St, St. Charles MO" },
+  ];
+  const mhd = (id: string, origin?: string) => beacon({ k: "gw7k2q", type: "embed_lead", vid: VID, url: "https://gatewayroofingstl.com/book-now/",
+    data: { provider: "mhelpdesk", id, fields: mhdFields } }, origin);
+
+  it("saves the lead with the visitor's attribution, once per submission", async () => {
+    const { POST } = await import("@/app/api/collect/route");
+    expect((await POST(mhd("sub-aaaa-1111"))).status).toBe(204);
+    await POST(mhd("sub-aaaa-1111")); // repeat delivery
+    const leads = await holder.db!.select().from(schema.leads).where(eq(schema.leads.source, "mhelpdesk"));
+    expect(leads).toHaveLength(1);
+    expect(leads[0]).toMatchObject({
+      name: "Pat Jones", email: "pat@example.com", phone: "(636) 555-0100", message: "Sunken driveway slab",
+      formName: "mHelpDesk request form (1. Residential)", visitorId: VID, channel: "google_ads", gclid: "G1",
+      externalId: "mhelpdesk:sub-aaaa-1111", pageUrl: "https://gatewayroofingstl.com/book-now/", status: "new", valueCents: 15000,
+    });
+  });
+
+  it("ignores other sites, missing origins and bad payloads", async () => {
+    const { POST } = await import("@/app/api/collect/route");
+    await POST(mhd("sub-bbbb-2222", "https://evil.example"));
+    await POST(new Request("https://metrics.test/api/collect", { method: "POST", body: JSON.stringify({ k: "gw7k2q", type: "embed_lead", vid: VID, data: { provider: "mhelpdesk", id: "sub-cccc-3333", fields: mhdFields } }) }));
+    await POST(beacon({ k: "gw7k2q", type: "embed_lead", vid: VID, data: { provider: "mhelpdesk", id: "x", fields: mhdFields } }));
+    await POST(beacon({ k: "gw7k2q", type: "embed_lead", vid: VID, data: { provider: "other", id: "sub-dddd-4444", fields: mhdFields } }));
+    const leads = await holder.db!.select().from(schema.leads).where(eq(schema.leads.source, "mhelpdesk"));
+    expect(leads).toHaveLength(1);
+  });
+});
+
 describe("phone clicks", () => {
   it("counts a visitor's taps once a day, by their latest source", async () => {
     const { POST } = await import("@/app/api/collect/route");

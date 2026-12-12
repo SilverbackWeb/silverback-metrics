@@ -19,7 +19,7 @@ async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> 
     : parseElementor(new URLSearchParams(await req.text()));
 
   const lead = await saveFormLead(site, body, "elementor", appBaseUrl(req));
-  return Response.json({ ok: true, id: lead.id });
+  return Response.json({ ok: true, id: lead?.id ?? null });
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ siteKey: string }> }) {
