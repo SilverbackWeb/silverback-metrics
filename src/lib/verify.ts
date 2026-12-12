@@ -44,7 +44,7 @@ export function verifyChecks(f: VerifyFacts): Check[] {
 
   out.push(within(s?.lastFieldSeenAt ?? null, 7)
     ? { status: "good", title: "Hidden sb_data field found on a form", detail: `Last found ${ago(s!.lastFieldSeenAt, now)}` }
-    : { status: "bad", title: "Hidden sb_data field found on a form", detail: s?.lastFieldSeenAt ? `Not seen for ${ago(s.lastFieldSeenAt, now)?.replace(" ago", "")}. Check each Elementor form still has the Hidden field with ID sb_data.` : "Not found yet. Add a Hidden field with ID sb_data to each Elementor form." });
+    : { status: "bad", title: "Hidden sb_data field found on a form", detail: s?.lastFieldSeenAt ? `Not seen for ${ago(s.lastFieldSeenAt, now)?.replace(" ago", "")}. Check each Elementor form still has the Hidden field with ID sb_data.` : "Not found yet. Add a Hidden field with ID sb_data to each Elementor form (Jotform and GoHighLevel forms are found automatically once the snippet is on the page)." });
 
   out.push(f.lastTestLeadAt
     ? { status: "good", title: "Test lead arrived with its source", detail: `Test lead received ${ago(f.lastTestLeadAt, now)} · ${f.leadsWithSource} lead${f.leadsWithSource === 1 ? "" : "s"} with tracking data` }

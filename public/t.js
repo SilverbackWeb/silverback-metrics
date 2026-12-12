@@ -4,7 +4,7 @@
  *
  * - Gives each visitor a random ID (no personal info in cookies).
  * - Records first touch and last non-direct touch (UTMs, click IDs, referrer, landing page).
- * - Fills hidden form fields (sb_data, plus optional utm_* / gclid fields), and passes them into Jotform iframes.
+ * - Fills hidden form fields (sb_data, plus optional utm_* / gclid fields), and passes them into Jotform and GoHighLevel iframes.
  * - Sends pageview, tel: click and backup form-submit beacons to /api/collect.
  */
 (function () {
@@ -141,24 +141,29 @@
       var els = document.querySelectorAll('input[type="hidden"][name="form_fields[' + p + ']"], input[type="hidden"][name="' + p + '"]');
       for (var k = 0; k < els.length; k++) if (!els[k].value) els[k].value = src[p];
     }
-    filled += fillJotforms();
+    filled += fillIframeForms();
     if (filled && !reportedField) { reportedField = true; send("field_found", { count: filled }); }
   }
 
-  // Jotform embeds are iframes we can't reach into, so pass the attribution in the iframe URL instead.
-  // Jotform prefills hidden fields whose unique names match (utm_source, gclid, landing_page, referrer, sb_vid).
-  function fillJotforms() {
-    var frames = document.querySelectorAll('iframe[src*="jotform"]');
+  // Jotform and GoHighLevel embeds are iframes we can't reach into, so pass the attribution in the iframe URL instead.
+  // Both prefill hidden fields whose unique name / query key matches (utm_source, gclid, landing_page, referrer, sb_vid).
+  // GoHighLevel forms live at /widget/form/ID (or /widget/survey/ID) on link.msgsndr.com, api.leadconnectorhq.com
+  // or the agency's own white-label domain.
+  function isFormFrame(u) {
+    return /(^|\.)jotform\.(com|co|eu|us)$/.test(u.hostname) || /\/widget\/(form|survey)\/[^/]+/.test(u.pathname);
+  }
+  function fillIframeForms() {
+    var frames = document.querySelectorAll('iframe[src*="jotform"], iframe[src*="/widget/form/"], iframe[src*="/widget/survey/"]');
     var src = state.lt || state.ft || {};
     var n = 0;
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i];
       var u;
       try { u = new URL(f.src); } catch (e) { continue; }
-      if (!/(^|\.)jotform\.(com|co|eu|us)$/.test(u.hostname)) continue;
+      if (!isFormFrame(u)) continue;
       n++;
       if (u.searchParams.get("sb_vid") === state.vid) continue; // already done
-      // Jotform's embed script can set the iframe URL again after we do; re-apply a few times, never loop.
+      // The form's embed script can set the iframe URL again after we do; re-apply a few times, never loop.
       var tries = +(f.getAttribute("data-sbm-tries") || 0);
       if (tries >= 4) continue;
       f.setAttribute("data-sbm-tries", String(tries + 1));
@@ -190,7 +195,7 @@
         setTimeout(function () { pending = false; fillForms(); }, 250);
       }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     }
-    // Late-built embeds (Jotform) can replace their iframe URL after load; check again shortly.
+    // Late-built embeds (Jotform, GoHighLevel) can replace their iframe URL after load; check again shortly.
     setTimeout(fillForms, 1500);
     setTimeout(fillForms, 4000);
   });
