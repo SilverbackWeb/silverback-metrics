@@ -5,6 +5,7 @@
  * - Gives each visitor a random ID (no personal info in cookies).
  * - Records first touch and last non-direct touch (UTMs, click IDs, referrer, landing page).
  * - Fills hidden form fields (sb_data, plus optional utm_* / gclid fields), and passes them into Jotform iframes.
+ * - Relays mHelpDesk iframe form submissions (sent by mhd.js inside the iframe) as leads.
  * - Sends pageview, tel: click and backup form-submit beacons to /api/collect.
  */
 (function () {
@@ -217,6 +218,24 @@
     var a = e.target && e.target.closest ? e.target.closest('a[href^="tel:"]') : null;
     if (a) send("tel_click", { number: a.getAttribute("href").slice(4) });
   }, true);
+
+  // mHelpDesk request forms run in an iframe with no webhook. Our script inside it (mhd.js, pasted into the
+  // form's "Analytics code" box) posts the answers here after a successful submit; we send them on as a lead.
+  var mhdSeen = {};
+  var mhdReady = false;
+  window.addEventListener("message", function (e) {
+    var host = "";
+    try { host = new URL(e.origin).hostname; } catch (err) { return; }
+    if (!/(^|\.)mhelpdesk\.com$/.test(host)) return;
+    var d = e.data;
+    if (!d || typeof d !== "object" || d.source !== "sb-mhd") return;
+    if (d.type === "ready") {
+      if (!mhdReady) { mhdReady = true; send("field_found", { count: 1, provider: "mhelpdesk" }); }
+    } else if (d.type === "submit" && d.id && !mhdSeen[d.id]) {
+      mhdSeen[d.id] = true;
+      send("embed_lead", { provider: "mhelpdesk", id: String(d.id), fields: d.fields || [] });
+    }
+  });
 
   window.SilverbackMetrics = { visitorId: state.vid, attribution: function () { return JSON.parse(attributionPayload()); } };
 })();

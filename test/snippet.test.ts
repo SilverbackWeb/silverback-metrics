@@ -57,4 +57,23 @@ describe("t.js", () => {
     const field = document.querySelector<HTMLInputElement>('input[name="form_fields[sb_data]"]')!;
     expect(JSON.parse(field.value).lt.utm_source).toBe("test");
   });
+
+  it("relays an mHelpDesk iframe submission as an embed_lead beacon, once", async () => {
+    runSnippet("/book-now/");
+    beacons.length = 0;
+    const fields = [{ id: "ctlEmail", label: "Email", type: "email", value: "pat@example.com" }];
+    const fire = (origin: string, data: object) => window.dispatchEvent(new MessageEvent("message", { origin, data }));
+    fire("https://secure1.mhelpdesk.com", { source: "sb-mhd", type: "ready" });
+    fire("https://secure1.mhelpdesk.com", { source: "sb-mhd", type: "submit", id: "sub-1234-abcd", fields });
+    fire("https://secure1.mhelpdesk.com", { source: "sb-mhd", type: "submit", id: "sub-1234-abcd", fields });
+    fire("https://evil.example", { source: "sb-mhd", type: "submit", id: "sub-9999-abcd", fields });
+    fire("https://secure1.mhelpdesk.com", { event: "mhelpdesk_form_submit" }); // the old analytics code fired this on every load
+    const sent = await Promise.all(beacons.map((b) => new Promise<string>((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result as string); fr.readAsText(b); })));
+    const parsed = sent.map((t) => JSON.parse(t));
+    // Earlier tests in this file loaded the snippet too (each adds a listener), so compare per load.
+    const loads = parsed.filter((p) => p.type === "field_found").length;
+    const leads = parsed.filter((p) => p.type === "embed_lead");
+    expect(leads).toHaveLength(loads);
+    expect(leads.every((p) => JSON.stringify(p.data) === JSON.stringify({ provider: "mhelpdesk", id: "sub-1234-abcd", fields }))).toBe(true);
+  });
 });

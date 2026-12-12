@@ -302,6 +302,8 @@ export default async function Setup({ params, searchParams }: { params: Promise<
               <pre className="snip">{adsLeadHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>and this as the <b>Key</b>, then click <b>Send test data</b>. The test shows up under Leads marked spam (&quot;Google Ads test lead&quot;) and is never emailed to the client:</p>
               <pre className="snip">{s.ingestToken}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>8. If the site uses an <b>mHelpDesk</b> request form (iframe from secure1.mhelpdesk.com): in mHelpDesk open <b>Settings → Website integration</b>, the embed, then <b>Advanced options</b>. Replace the <b>Analytics code</b> box with this and click <b>Save</b> (no webhook needed; step 1 must be on the page with the form):</p>
+              <pre className="snip">{`<script src="${base}/mhd.js" data-origin="https://${cleanDomain(s.domain)}"></script>`}</pre>
               <p className="vsub" style={{ margin: 0, fontSize: 12.5 }}>Keep these webhook URLs private: they let anyone post leads to this client.</p>
             </section>
           </div>

@@ -68,7 +68,7 @@ async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> 
   if (!body.attribution) body.attribution = attributionFromFields(flat);
 
   const lead = await saveFormLead(site, body, "webhook", appBaseUrl(req));
-  return Response.json({ ok: true, id: lead.id });
+  return Response.json({ ok: true, id: lead?.id ?? null });
 }
 
 function flattenLeaves(obj: unknown, add: (k: string, v: string) => void, key = "") {
