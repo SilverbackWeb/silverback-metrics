@@ -39,7 +39,7 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
               <li key={i}><i className="dot" style={{ background: s.channel === "lead" ? "var(--accent-fill)" : chColor(s.channel) }} />
                 <div><b>{s.title}</b><span>{[s.at ? when.format(s.at) : null, s.detail].filter(Boolean).join(" · ")}</span></div></li>
             ))}</ol>
-            {!lead.firstTouch && !lead.lastTouch && lead.type !== "call" && <p className="vsub" style={{ margin: 0 }}>No tracking data came with this lead. Check that the form has the hidden sb_data field.</p>}
+            {!lead.firstTouch && !lead.lastTouch && lead.type !== "call" && <p className="vsub" style={{ margin: 0 }}>No tracking data came with this lead. This is usually a spam bot that filled in the form without loading the page's scripts. If real customers show this too, check that the form has the hidden sb_data field.</p>}
             {(lead.adsCampaignName || lead.adsKeyword) && <dl className="kv">{lead.adsCampaignName && <><dt>Campaign</dt><dd>{lead.adsCampaignName}</dd></>}{lead.adsKeyword && <><dt>Keyword</dt><dd>{lead.adsKeyword}</dd></>}</dl>}
           </section>
           <section className="panel">

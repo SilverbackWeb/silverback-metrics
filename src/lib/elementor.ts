@@ -9,7 +9,7 @@
  * With it OFF, keys are just field labels ("Name", "Email", ...) plus
  * "Date", "Time", "Page URL", "User Agent", "Remote IP", "Powered by".
  */
-import { parseSbData, type SbData } from "./attribution";
+import { parseSbData, type SbData, type Touch } from "./attribution";
 
 export type ParsedField = { id: string; type?: string; label?: string; value: string };
 
@@ -114,5 +114,54 @@ export function spamScore(lead: ParsedLead): { score: number; reasons: string[] 
   if (lead.email && !EMAIL_RE.test(lead.email)) reasons.push("invalid email");
   if (!lead.attribution) reasons.push("no tracking data (bot or snippet missing)");
   if (/[Ѐ-ӿ一-鿿]/.test(text)) reasons.push("unexpected script");
-  return { score: reasons.length, reasons };
+  // An automated browser filling the form is spam on its own, so it counts twice.
+  const headless = HEADLESS_UA.test(lead.userAgent ?? "");
+  if (headless) reasons.push("automated browser");
+  return { score: reasons.length + (headless ? 1 : 0), reasons };
+}
+
+const HEADLESS_UA = /HeadlessChrome|Lightpanda|PhantomJS|Puppeteer|Playwright|python-requests|python-urllib|Go-http-client|curl\/|wget\//i;
+
+/**
+ * Some sites already run another attribution script that fills its own hidden fields
+ * (first_source, first_medium, first_referrer, first_landing_page, last_..., gclid). Utz Roofing's form does.
+ * When our sb_data didn't arrive, rebuild the touches from those so the lead still shows how they came.
+ * Returns null when the form has none of those fields filled.
+ */
+export function attributionFromTrackerFields(fields: ParsedField[]): SbData | null {
+  const val = (id: string) => (fields.find((f) => f.id.toLowerCase() === id)?.value ?? "").trim();
+  const touch = (p: "first" | "last"): Touch | undefined => {
+    const source = val(`${p}_source`), medium = val(`${p}_medium`).toLowerCase(), campaign = val(`${p}_campaign`);
+    const landing = val(`${p}_landing_page`), referrer = val(`${p}_referrer`), ts = val(`${p}_touch_date`);
+    if (!source && !medium && !landing && !referrer) return undefined;
+    const t: Touch = {};
+    if (ts && !Number.isNaN(Date.parse(ts))) t.ts = new Date(ts).toISOString();
+    if (landing) t.landing = landing;
+    // Their "google / organic", "site.com / referral" and "direct / none" describe the referrer, not a tagged
+    // campaign, so they go through the referrer rules (as UTMs they would wrongly read as "Other Campaign").
+    const untagged = !campaign && ["organic", "referral", "none", "(none)", ""].includes(medium);
+    if (untagged) {
+      if (referrer) t.referrer = referrer;
+      else if (medium !== "none" && medium !== "(none)" && source && source.toLowerCase() !== "direct") t.referrer = `https://${source.replace(/^https?:\/\//, "")}/`;
+      else t.direct = true;
+    } else {
+      if (source) t.utm_source = source;
+      if (medium) t.utm_medium = medium;
+      if (campaign) t.utm_campaign = campaign;
+      const term = val(`${p}_term`), content = val(`${p}_content`);
+      if (term) t.utm_term = term;
+      if (content) t.utm_content = content;
+      if (referrer) t.referrer = referrer;
+    }
+    return t;
+  };
+  const ft = touch("first");
+  let lt = touch("last") ?? ft;
+  if (!ft && !lt) return null;
+  const clicks = { gclid: val("gclid"), gbraid: val("gbraid"), wbraid: val("wbraid") };
+  if (lt && (clicks.gclid || clicks.gbraid || clicks.wbraid)) {
+    lt = { ...lt };
+    for (const [k, v] of Object.entries(clicks)) if (v) (lt as Record<string, string>)[k] = v;
+  }
+  return { v: 1, vid: "", ft: ft ?? lt, lt };
 }
