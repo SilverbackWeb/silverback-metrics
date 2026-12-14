@@ -2,7 +2,7 @@
 import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { classify, parseSbData, type SbData, type Touch } from "@/lib/attribution";
-import { spamScore, type ParsedLead } from "@/lib/elementor";
+import { attributionFromTrackerFields, spamScore, type ParsedLead } from "@/lib/elementor";
 import { withRetry } from "@/lib/background";
 import { sendLeadAlert } from "@/lib/alerts";
 
@@ -15,9 +15,10 @@ export function appBaseUrl(req: Request) {
 export async function saveFormLead(site: Site, body: ParsedLead, source: string, appUrl: string) {
   // If the form's sb_data value didn't come through, fall back to the snippet's own copy of the submission.
   if (!body.attribution) body.attribution = await withRetry(() => attributionFromBeacon(site.id, body)).catch(() => null);
-  const attr = body.attribution;
-  const last = attr?.lt ?? attr?.ft ?? null;
+  // Spam is scored on our own snippet's data: a bot that never ran it still counts as "no tracking data".
   const spam = spamScore(body);
+  const attr = body.attribution ?? attributionFromTrackerFields(body.fields);
+  const last = attr?.lt ?? attr?.ft ?? null;
 
   const [client] = await withRetry(() => db.query.clients.findMany({ where: (c, { eq }) => eq(c.id, site.clientId), limit: 1 }));
 
