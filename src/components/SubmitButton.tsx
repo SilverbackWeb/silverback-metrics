@@ -18,8 +18,10 @@ export function SubmitButton({ children, className, disabled, ...rest }: ButtonH
     if (!form) return;
     const onSubmit = (e: SubmitEvent) => {
       if (e.defaultPrevented) return;
-      setMine(e.submitter === ref.current);
-      setBusy(true);
+      const isMine = e.submitter === ref.current;
+      // Wait a tick before disabling: React builds the form's data right after this event,
+      // and a disabled button's name/value (like a status button's) is left out of it.
+      setTimeout(() => { setMine(isMine); setBusy(true); }, 0);
     };
     // Coming back with the browser's back button can restore a page mid-submit.
     const onShow = () => { setMine(false); setBusy(false); };
