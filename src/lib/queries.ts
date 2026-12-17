@@ -69,19 +69,27 @@ export async function visitsInMonth(clientId: string, ym: string, tz: string) {
 }
 
 /**
- * Search Console by month for the last `months` months: clicks, impressions, and average position
- * weighted by impressions (how Search Console itself averages position over a date range).
+ * Search Console by month for the last `months` months: clicks, impressions, average position (weighted by
+ * impressions, as Search Console averages it; kept for the team's agent, not shown to clients), and how many
+ * different searches the site showed up for and was on page 1 for (null until that month is counted).
  */
 export async function searchByMonth(clientId: string, months = 13) {
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - (months - 1));
-  return db.select({
-    month: sql<string>`to_char(${schema.gscDaily.day}, 'YYYY-MM')`,
-    clicks: sql<number>`sum(${schema.gscDaily.clicks})::int`,
-    impressions: sql<number>`sum(${schema.gscDaily.impressions})::int`,
-    position: sql<number | null>`(sum(${schema.gscDaily.avgPosition} * ${schema.gscDaily.impressions}) / nullif(sum(case when ${schema.gscDaily.avgPosition} is not null then ${schema.gscDaily.impressions} end), 0))::float8`,
-    days: sql<number>`count(*)::int`,
-  }).from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, clientId), gte(schema.gscDaily.day, since.toISOString().slice(0, 10))))
-    .groupBy(sql`1`).orderBy(sql`1`);
+  const [daily, monthly] = await Promise.all([
+    db.select({
+      month: sql<string>`to_char(${schema.gscDaily.day}, 'YYYY-MM')`,
+      clicks: sql<number>`sum(${schema.gscDaily.clicks})::int`,
+      impressions: sql<number>`sum(${schema.gscDaily.impressions})::int`,
+      position: sql<number | null>`(sum(${schema.gscDaily.avgPosition} * ${schema.gscDaily.impressions}) / nullif(sum(case when ${schema.gscDaily.avgPosition} is not null then ${schema.gscDaily.impressions} end), 0))::float8`,
+      days: sql<number>`count(*)::int`,
+    }).from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, clientId), gte(schema.gscDaily.day, since.toISOString().slice(0, 10))))
+      .groupBy(sql`1`).orderBy(sql`1`),
+    db.select().from(schema.gscMonthly).where(and(eq(schema.gscMonthly.clientId, clientId), gte(schema.gscMonthly.month, since.toISOString().slice(0, 7)))),
+  ]);
+  return daily.map((d) => {
+    const m = monthly.find((x) => x.month === d.month);
+    return { ...d, searches: m?.searches ?? null, page1: m?.page1 ?? null, top3: m?.top3 ?? null };
+  });
 }
 
 /**

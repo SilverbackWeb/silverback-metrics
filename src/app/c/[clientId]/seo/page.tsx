@@ -77,7 +77,7 @@ export default async function Seo({ params, searchParams }: { params: Promise<{ 
       {top.length > 0 && (
         <div className="cols even">
           <section className="panel"><div className="ph"><h2>Top searches</h2><span>last 28 days · Search Console{past ? " (not month-specific)" : ""}</span></div>
-            <div className="tbl"><table><thead><tr><th>Search</th><th className="n">Clicks</th><th className="n hide-s">Impr.</th><th className="n">Avg pos.</th></tr></thead>
+            <div className="tbl"><table><thead><tr><th>Search</th><th className="n">Clicks</th><th className="n hide-s">Impr.</th><th className="n">Position</th></tr></thead>
               <tbody>{topQ.map((r) => <tr key={r.key}><td>{r.key}</td><td className="n">{fmtN(r.clicks)}</td><td className="n hide-s">{fmtN(r.impressions)}</td><td className="n">{r.position?.toFixed(1) ?? "—"}</td></tr>)}</tbody></table></div>
           </section>
           <section className="panel"><div className="ph"><h2>Top pages</h2><span>last 28 days</span></div>

@@ -122,7 +122,7 @@ export function AiVisibility({ data, showAnswers = false }: { data: Data; showAn
       )}
 
       {questions.length > 0 && (
-        <div className="tbl"><table><thead><tr><th>Question-style Google searches (last 28 days)</th><th className="n">Clicks</th><th className="n">Times shown</th><th className="n hide-s">Avg position</th></tr></thead>
+        <div className="tbl"><table><thead><tr><th>Question-style Google searches (last 28 days)</th><th className="n">Clicks</th><th className="n">Times shown</th><th className="n hide-s">Position</th></tr></thead>
           <tbody>{questions.slice(0, 10).map((q) => <tr key={q.key}><td>{q.key}</td><td className="n">{n(q.clicks)}</td><td className="n">{n(q.impressions)}</td><td className="n hide-s">{q.position != null ? q.position.toFixed(1) : "—"}</td></tr>)}</tbody></table></div>
       )}
 
