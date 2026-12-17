@@ -60,6 +60,7 @@ beforeAll(async () => {
     { clientId: c.id, day, channelGroup: "Direct", sessions: 250 },
   ]);
   await db.insert(schema.gscDaily).values({ clientId: c.id, day, clicks: 123, impressions: 4567, avgPosition: 8.4 });
+  await db.insert(schema.gscMonthly).values({ clientId: c.id, month: day.slice(0, 7), searches: 1234, page1: 87, top3: 20 });
   const { signSession } = await import("@/lib/session");
   holder.token = await signSession({ userId: ownerId, name: "Owner", agency: false });
 });
@@ -76,13 +77,17 @@ describe("client views", () => {
     expect(ov).toContain("not counted in the Organic Search row");
     expect(ov).toContain("Clicks from Google");
     expect(ov).toContain("4,567");
-    expect(ov).toContain("8.4");
+    expect(ov).toContain("Searches you show up for");
+    expect(ov).toContain("1,234");
+    expect(ov).not.toContain("Average position");
   });
   it("report and SEO tab show the same, still marked as an estimate", async () => {
     const rp = clean(renderToString(await (await import("@/app/c/[clientId]/report/page")).default(p())));
     expect(rp).toContain("Unattributed (old tracker)");
     expect(rp).toContain("about 3 of 4");
-    expect(rp).toContain("Average position");
+    expect(rp).toContain("Searches on page 1");
+    expect(rp).toContain("87");
+    expect(rp).not.toContain("Average position");
     const seo = clean(renderToString(await (await import("@/app/c/[clientId]/seo/page")).default({ ...p(), searchParams: Promise.resolve({}) })));
     expect(seo).toContain("about 3 more");
     expect(seo).toContain("Not included in the count above");

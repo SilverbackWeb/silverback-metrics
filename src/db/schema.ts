@@ -285,6 +285,19 @@ export const gscDaily = pgTable("gsc_daily", {
   avgPosition: doublePrecision("avg_position"),
 }, (t) => [primaryKey({ columns: [t.clientId, t.day] })]);
 
+/**
+ * Search Console per calendar month: how many different searches the site showed up for, and how many of those it
+ * averaged page 1 (position 10 or better) or the top 3 on. Google leaves out very rare searches, so these undercount a little.
+ */
+export const gscMonthly = pgTable("gsc_monthly", {
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  month: text("month").notNull(), // YYYY-MM
+  searches: integer("searches").default(0).notNull(),
+  page1: integer("page1").default(0).notNull(),
+  top3: integer("top3").default(0).notNull(),
+  syncedAt: timestamp("synced_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.clientId, t.month] })]);
+
 export const gbpDaily = pgTable("gbp_daily", {
   clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
   location: text("location").notNull(),

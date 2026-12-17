@@ -97,6 +97,45 @@ async function syncGsc(clientId: string, site: string, history = false) {
   for (const r of (qs.rows ?? []) as Row[]) top.push({ clientId, kind: "question", key: String(r.keys[0]).slice(0, 500), clicks: Math.round(r.clicks), impressions: Math.round(r.impressions), position: r.position ?? null });
   await db.delete(schema.gscTop).where(eq(schema.gscTop.clientId, clientId));
   if (top.length) await db.insert(schema.gscTop).values(top).onConflictDoNothing();
+  await syncGscMonthly(clientId, enc, end);
+}
+
+/** Months filled in per sync beyond the latest two, so the backfill stays inside the Worker's per-request limits. */
+export const MONTHLY_BACKFILL_PER_SYNC = 4;
+
+/**
+ * The calendar months (with their date ranges) to count searches for: always the latest two (Search Console data
+ * settles a few days after a month ends), plus up to `backfill` of the newest months not stored yet, back ~16 months.
+ */
+export function monthsToCount(end: Date, have: Set<string>, backfill = MONTHLY_BACKFILL_PER_SYNC) {
+  const earliest = iso(new Date(end.getTime() - (HISTORY_DAYS - 5) * DAY));
+  const last = iso(end);
+  const all: { month: string; start: string; end: string }[] = [];
+  for (let y = +last.slice(0, 4), m = +last.slice(5, 7); ; m === 1 ? (y--, m = 12) : m--) {
+    const month = `${y}-${String(m).padStart(2, "0")}`;
+    const first = `${month}-01`, lastDay = iso(new Date(Date.UTC(y, m, 0)));
+    if (lastDay < earliest) break;
+    all.push({ month, start: first < earliest ? earliest : first, end: lastDay > last ? last : lastDay });
+  }
+  return [...all.slice(0, 2), ...all.slice(2).filter((x) => !have.has(x.month)).slice(0, backfill)];
+}
+
+/** Search Console query rows for one month -> how many searches, and how many averaged page 1 / the top 3. */
+export function countSearches(rows: Row[]) {
+  const pos = rows.map((r) => Number(r.position)).filter((p) => Number.isFinite(p));
+  return { searches: rows.length, page1: pos.filter((p) => p < 10.5).length, top3: pos.filter((p) => p < 3.5).length };
+}
+
+async function syncGscMonthly(clientId: string, enc: string, end: Date) {
+  const have = new Set((await db.select({ month: schema.gscMonthly.month }).from(schema.gscMonthly).where(eq(schema.gscMonthly.clientId, clientId))).map((r) => r.month));
+  for (const m of monthsToCount(end, have)) {
+    const res = await gsc(`sites/${enc}/searchAnalytics/query`, { startDate: m.start, endDate: m.end, dimensions: ["query"], rowLimit: 25000 });
+    const c = countSearches((res.rows ?? []) as Row[]);
+    await db.insert(schema.gscMonthly).values({ clientId, month: m.month, ...c }).onConflictDoUpdate({
+      target: [schema.gscMonthly.clientId, schema.gscMonthly.month],
+      set: { searches: c.searches, page1: c.page1, top3: c.top3, syncedAt: new Date() },
+    });
+  }
 }
 
 /** RE2: starts with a question word, contains "?", or is 6+ words long. */
