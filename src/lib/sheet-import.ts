@@ -32,10 +32,25 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** "12/1/2026 10:46 AM" (or an ISO date) in the client's time zone → UTC Date. */
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * "12/1/2026 10:46 AM", "Dec 28, 2026" (Jotform's Tables download, no time of day) or an ISO date, in the
+ * client's time zone → UTC Date. A date with no time is placed at noon so it never slips to the day before.
+ */
 export function parseSheetDate(v: string | undefined, tz: string): Date | null {
   const t = (v ?? "").trim();
   if (!t) return null;
+  const n = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?)?$/.exec(t);
+  if (n && MONTHS.includes(n[1].toLowerCase())) {
+    const mo = MONTHS.indexOf(n[1].toLowerCase()) + 1;
+    let h = n[4] === undefined ? 12 : Number(n[4]);
+    const ap = n[7]?.toLowerCase();
+    if (ap === "pm" && h < 12) h += 12;
+    if (ap === "am" && h === 12) h = 0;
+    const p2 = (x: number | string) => String(x).padStart(2, "0");
+    return zonedToUtc(`${n[3]}-${p2(mo)}-${p2(n[2])} ${p2(h)}:${n[5] ?? "00"}:${n[6] ?? "00"}`, tz);
+  }
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?)?$/.exec(t);
   if (m) {
     let h = Number(m[4] ?? 0);
@@ -106,11 +121,11 @@ export type ImportedLead = {
   raw: Record<string, string>;
 };
 
-export function sheetRowsToLeads(csv: string[][], tz: string): { leads: ImportedLead[]; skipped: number; missing: string[] } {
+export function sheetRowsToLeads(csv: string[][], tz: string, formName?: string): { leads: ImportedLead[]; skipped: number; missing: string[] } {
   const [header, ...body] = csv;
   if (!header) return { leads: [], skipped: 0, missing: ["Lead ID", "Received At"] };
   const h = header.map((x) => x.trim());
-  if (h.includes("Submission ID") && h.includes("Submission Date")) return jotformRowsToLeads(h, body, tz);
+  if (h.includes("Submission Date") && !h.includes("Lead ID")) return jotformRowsToLeads(h, body, tz, formName);
   const missing = ["Lead ID", "Received At"].filter((c) => !h.includes(c));
   if (missing.length) return { leads: [], skipped: body.length, missing };
 
@@ -157,23 +172,60 @@ export function sheetRowsToLeads(csv: string[][], tz: string): { leads: Imported
 
 /** Emails of the Silverback team: their submissions are tests, imported as spam so they stay out of reports. */
 const TEST_EMAIL = /@silverbackweb\.com$/i;
-/** Vendor solicitations sent through contact forms (SEO, AI agents, financing, lead lists). */
-const SALES_PITCH = /\bunsubscribe\b|\bSEO\b|AI[- ](search|agent|employee|implementation)|show up more often in AI|preview of a new website|visibility in AI|dealer fees|claim it so leads|back general contractors|search visibility|organic traffic|ranking visibility/i;
+/** Vendor solicitations sent through contact forms (SEO, AI agents, financing, lead lists, brokers, reviews...). */
+const SALES_PITCH = new RegExp([
+  String.raw`\bunsubscribe\b`, String.raw`\bSEO\b`, String.raw`AI[- ](search|agent|employee|implementation)`, "show up more often in AI",
+  "preview of a new website", "visibility in AI", "dealer fees", "claim it so leads", "back general contractors", "search visibility",
+  "organic traffic", "ranking visibility", "selling your business", "using reddit", "wikipedia", "more reviews", "better version of your website",
+  "suggestions for your website", "grow sales", "phone rings after hours", "requesting [a-z ]*contractors to quote", "how often certain [a-z ]*companies",
+  "my company is currently looking for", "procurement", "potential collaboration", "prepared a document", "document outlining",
+  "health insurance", "payroll", "thomasnet", "caught my attention", "follow up on my previous message", "commercial project", "new project and believe", "regarding an upcoming",
+  "president & ceo", "excited to remodel our first home",
+].join("|"), "i");
+/** People asking for a job rather than a service. */
+const JOB_SEEKER = /\b(inquiring about|apply(ing)? for) a position\b|\bposition (with|at) your company\b|\b(HVAC )?executive leadership\b|\bmy resume\b/i;
+
+/** A cheap stable hash (FNV-1a), for an ID when the export has no Submission ID. */
+function fnv(s: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
+}
+
+const looksLikeName = (v: string) => v.length <= 60 && !/[\d@\n]/.test(v) && v.split(/\s+/).length <= 5;
 
 /**
- * A Jotform "Form responses" export (Jotform → Tables → Download as CSV). Columns are the field labels, e.g.
- * "Submission Date", "Name - First Name", "Email", "Phone Number", "Address - City", "utm_source", "gclid",
- * "landing_page", "referrer", "Submission ID". Long-text answers become the message.
+ * A Jotform export. Two shapes are accepted:
+ * - "Form responses" (Jotform → Tables → Download as CSV, older layout): "Submission Date" like "11/26/2026 15:29:11",
+ *   "Name - First Name", "Email", "Address - City", ..., "Submission ID".
+ * - The newer Tables download: "Submission Date" like "Dec 28, 2026" (no time, no Submission ID), and fields
+ *   that were never given a label come out as "Type a question" or "No Label" (often the name, street, ZIP, message).
+ * UTM, gclid, landing_page and referrer columns are read as the lead's source. Other answers become the message.
  */
-function jotformRowsToLeads(h: string[], body: string[][], tz: string): { leads: ImportedLead[]; skipped: number; missing: string[] } {
+function jotformRowsToLeads(header: string[], body: string[][], tz: string, formName?: string): { leads: ImportedLead[]; skipped: number; missing: string[] } {
+  const KNOWN = /^(last update date|submission date|submission id|name - .*|(full |first |last )?name|phone.*|e-?mail.*|address - .*|utm_\w+|gclid|gbraid|wbraid|fbclid|msclkid|landing_page|referrer|ip|sb_vid|sb_data)$/i;
+  const UNLABELED = /^(no label|type a question|untitled.*)$/i;
+  // Repeated headers ("No Label" three times) get a number so no column overwrites another.
+  const seen = new Map<string, number>();
+  const h = header.map((k) => { const c = (seen.get(k) ?? 0) + 1; seen.set(k, c); return c > 1 ? `${k} #${c}` : k; });
+  const base = (k: string) => k.replace(/ #\d+$/, "");
+  const cols = h.map((k, i) => ({ k, i, values: body.map((row) => row[i]?.trim() ?? "").filter((v) => v && v !== "-") }));
+
+  // No name column: the first unknown column whose answers look like names is the name (Jotform's "Type a question").
+  const hasName = h.some((k) => /^(name - (first|last).*|(full )?name)$/i.test(k));
+  const nameCol = hasName ? undefined : cols.find((c) => !KNOWN.test(base(c.k)) && c.values.length > 0)?.k;
+  const nameColOk = nameCol && (() => { const v = cols.find((c) => c.k === nameCol)!.values; return v.filter(looksLikeName).length >= v.length * 0.8; })();
+  // Unlabeled columns with short, one-line answers are address parts (street, ZIP); the rest are the message.
+  const addressCols = new Set(cols.filter((c) => UNLABELED.test(base(c.k)) && c.k !== nameCol && c.values.length > 0
+    && c.values.every((v) => v.length <= 120 && !v.includes("\n")) && c.values.filter((v) => /\d/.test(v)).length >= c.values.length * 0.7).map((c) => c.k));
+
   const leads: ImportedLead[] = [];
   let skipped = 0;
-  const KNOWN = /^(last update date|submission date|submission id|name - .*|phone.*|e-?mail|address - .*|utm_\w+|gclid|gbraid|wbraid|fbclid|msclkid|landing_page|referrer|ip|sb_vid|sb_data)$/i;
   for (const cells of body) {
     const r: Record<string, string> = {};
     h.forEach((k, i) => { if (k && cells[i]?.trim()) r[k] = cells[i].trim(); });
     const createdAt = parseSheetDate(r["Submission Date"], tz);
-    if (!r["Submission ID"] || !createdAt) { skipped++; continue; }
+    if (!createdAt) { skipped++; continue; }
 
     const get = (re: RegExp) => Object.entries(r).find(([k]) => re.test(k))?.[1];
     const t: Touch = { ts: createdAt.toISOString() };
@@ -188,26 +240,37 @@ function jotformRowsToLeads(h: string[], body: string[][], tz: string): { leads:
     const lt = hasTouch || landing ? t : null;
 
     const first = get(/^name - first/i), last = get(/^name - last/i);
-    const name = first && last && first.toLowerCase().endsWith(last.toLowerCase()) ? first : [first, last].filter(Boolean).join(" ") || get(/^(full )?name$/i) || null;
+    const guessed = nameColOk && nameCol && r[nameCol] && looksLikeName(r[nameCol]) ? r[nameCol] : undefined;
+    const name = first && last && first.toLowerCase().endsWith(last.toLowerCase()) ? first
+      : [first, last].filter(Boolean).join(" ") || get(/^(full )?name$/i) || guessed || null;
     const email = get(/^e-?mail/i) ?? null;
-    const address = Object.entries(r).filter(([k, v]) => /^address - /i.test(k) && v !== "-").map(([, v]) => v).join(", ");
-    const answers = Object.entries(r).filter(([k]) => !KNOWN.test(k));
-    const projectText = answers.map(([k, v]) => answers.length > 1 ? `${k}: ${v}` : v).join("\n\n");
+    const phone = get(/^phone/i) ?? null;
+    const address = Object.entries(r)
+      .filter(([k, v]) => (/^address - /i.test(k) || addressCols.has(k)) && v !== "-")
+      .map(([, v]) => v.replace(/^"/, "")).join(", ");
+    const answers = Object.entries(r).filter(([k]) => !KNOWN.test(base(k)) && !addressCols.has(k) && !(guessed && k === nameCol));
+    const projectText = answers.map(([k, v]) => answers.length > 1 && !UNLABELED.test(base(k)) ? `${k}: ${v}` : v).join("\n\n");
 
     const spam = spamScore({ name: name ?? undefined, email: email ?? undefined, message: projectText, fields: [], attribution: hasTouch ? { v: 1, vid: "" } : null });
     const reasons = spam.reasons.filter((x) => !x.startsWith("no tracking data"));
-    if (email && TEST_EMAIL.test(email)) reasons.push("Silverback test submission");
-    if (SALES_PITCH.test(projectText)) reasons.push("sales pitch");
+    const isTest = !!email && TEST_EMAIL.test(email);
+    if (isTest) reasons.push("Silverback test submission");
+    if (SALES_PITCH.test(projectText) || SALES_PITCH.test(name ?? "")) reasons.push("sales pitch");
+    if (JOB_SEEKER.test(projectText)) reasons.push("job application");
+
+    const id = r["Submission ID"]
+      ? `jotform:${r["Submission ID"]}`
+      : `jotform:${fnv([r["Submission Date"], (email ?? "").toLowerCase(), (phone ?? "").replace(/\D/g, ""), name ?? "", projectText.slice(0, 200)].join("|"))}`;
 
     leads.push({
-      externalId: `jotform:${r["Submission ID"]}`,
+      externalId: id,
       createdAt,
       type: "form",
-      status: reasons.length >= 2 || (email && TEST_EMAIL.test(email)) || reasons.includes("sales pitch") ? "spam" : "new",
+      status: reasons.length >= 2 || isTest || reasons.includes("sales pitch") || reasons.includes("job application") ? "spam" : "new",
       spamReasons: reasons.length ? reasons : null,
-      name, email, phone: get(/^phone/i) ?? null,
+      name, email, phone,
       message: [projectText, address && `Address: ${address}`].filter(Boolean).join("\n\n") || null,
-      formName: "Jotform",
+      formName: formName || "Jotform",
       pageUrl: landing ?? null,
       channel: classify(lt), firstChannel: lt ? classify(lt) : null,
       utmSource: t.utm_source, utmMedium: t.utm_medium, utmCampaign: t.utm_campaign, utmTerm: t.utm_term, utmContent: t.utm_content,
@@ -217,4 +280,10 @@ function jotformRowsToLeads(h: string[], body: string[][], tz: string): { leads:
     });
   }
   return { leads, skipped, missing: [] };
+}
+
+/** A Jotform download is named after the form plus a timestamp: "Arch_Air_Services_Short_Form2026-12-28_13_35_47.csv". */
+export function formNameFromFile(fileName: string | undefined): string | undefined {
+  const n = (fileName ?? "").replace(/\.csv$/i, "").replace(/\d{4}-\d{2}-\d{2}[_\d]*$/, "").replace(/_+/g, " ").trim();
+  return n || undefined;
 }

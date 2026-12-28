@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCsv, parseSheetDate, sheetRowsToLeads } from "@/lib/sheet-import";
+import { parseCsv, parseSheetDate, sheetRowsToLeads, formNameFromFile } from "@/lib/sheet-import";
 import { classify } from "@/lib/attribution";
 
 const H = "Lead ID,Received At,Client,Form Name,First Name,Last Name,Email,Phone,Street Address,City,State,ZIP Code,Message,Lead Source,Lead Channel,First Source,First Medium,First Campaign,First Keyword,First Content,First Landing Page,First Referrer,First Touch Date,Last Source,Last Medium,Last Campaign,Last Keyword,Last Content,Last Landing Page,Last Referrer,Last Touch Date,Campaign ID,Ad Group ID,Creative ID,Match Type,Device,Network,GCLID,GBRAID,WBRAID,Form Page,Status,Notes,Raw Payload";
@@ -68,5 +68,33 @@ describe("Jotform export", () => {
     ]);
     expect(leads[0]).toMatchObject({ name: "Erin Watkins", phone: "(314) 737-1047", message: "Finish the other half.\n\nAddress: 402 Avalon Chase Dr, 63026", gclid: "Cj0KCQ" });
     expect(leads[0].createdAt.toISOString()).toBe("2026-11-26T21:29:11.000Z");
+  });
+});
+
+describe("Jotform Tables download (no Submission ID, unlabeled fields)", () => {
+  const csv = [
+    '\uFEFF"Submission Date","Type a question",E-mail,"Phone Number","No Label","No Label","Which Service Do You Need","No Label",utm_source,gclid,landing_page,sb_vid,referrer',
+    '"Dec 28, 2026",Ann Lee,ann@example.com,"(314) 555-0100","12 Main St",63304,"AC Services","AC not cooling",google,Cj0K,https://site.com/,abc,',
+    '"Nov 24, 2026","Reddit Promotion",casey@x.site,"(800) 581-1766","100 SE 2nd St",33101,,"Hi there, using Reddit I generate ROI",,,,,',
+    '"Oct 3, 2026",Jeff K,jeff@att.net,"(314) 724-4302","816 Dumont Pl",63125,,"I am inquiring about a position with your company",,,,,',
+  ].join("\n");
+
+  it("reads the name, address, message and a stable ID", () => {
+    const a = sheetRowsToLeads(parseCsv(csv), "America/Chicago", "Short Form");
+    const b = sheetRowsToLeads(parseCsv(csv), "America/Chicago");
+    expect(a.missing).toEqual([]);
+    expect(a.leads.map((l) => l.status)).toEqual(["new", "spam", "spam"]);
+    expect(a.leads[0]).toMatchObject({
+      name: "Ann Lee", email: "ann@example.com", phone: "(314) 555-0100", channel: "google_ads", formName: "Short Form",
+      message: "Which Service Do You Need: AC Services\n\nAC not cooling\n\nAddress: 12 Main St, 63304",
+    });
+    expect(a.leads[0].createdAt.toISOString()).toBe("2026-12-28T18:00:00.000Z");
+    expect(a.leads[0].externalId).toMatch(/^jotform:/);
+    expect(a.leads.map((l) => l.externalId)).toEqual(b.leads.map((l) => l.externalId));
+    expect(a.leads[2].spamReasons).toContain("job application");
+  });
+
+  it("names the form after the downloaded file", () => {
+    expect(formNameFromFile("Arch_Air_Services_Short_Form2026-12-28_13_35_47.csv")).toBe("Arch Air Services Short Form");
   });
 });

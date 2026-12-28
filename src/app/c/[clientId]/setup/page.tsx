@@ -13,7 +13,7 @@ import { cleanDomain } from "@/lib/util";
 import { parseEmailList } from "@/lib/alerts";
 import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
 import { ago, verifyChecks } from "@/lib/verify";
-import { IMPORT_SOURCE, parseCsv, sheetRowsToLeads } from "@/lib/sheet-import";
+import { IMPORT_SOURCE, formNameFromFile, parseCsv, sheetRowsToLeads } from "@/lib/sheet-import";
 import { CHANNEL_ORDER, costsForMonth, currentMonth, money, monthLabel } from "@/lib/reports";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { AI_CHECK_EVERY_DAYS, MAX_AI_COMPETITORS, MAX_AI_PROMPTS, parseCompetitors, parsePrompts, runAiCheck, suggestPrompts } from "@/lib/ai-visibility";
@@ -109,9 +109,17 @@ async function importSheet(clientId: string, form: FormData) {
   if (!user.isAgency) notFound();
   const file = form.get("file");
   const text = file && typeof file === "object" && "text" in file ? await file.text() : "";
-  const { leads, skipped, missing } = sheetRowsToLeads(parseCsv(text), client.timezone);
+  const fileName = file && typeof file === "object" && "name" in file ? String(file.name) : undefined;
+  const { leads: parsed, skipped, missing } = sheetRowsToLeads(parseCsv(text), client.timezone, formNameFromFile(fileName));
   if (missing.length) redirect(`/c/${clientId}/setup?i=bad#import`);
   const [site] = await db.select({ id: schema.sites.id }).from(schema.sites).where(eq(schema.sites.clientId, client.id)).limit(1);
+  // Leads that already came in live (webhook, snippet) aren't in the file under the same ID: skip a row when the
+  // client already has a non-imported lead with the same email or phone within a day and a half of it.
+  const live = parsed.length ? await db.select({ email: schema.leads.email, phone: schema.leads.phone, createdAt: schema.leads.createdAt })
+    .from(schema.leads).where(and(eq(schema.leads.clientId, client.id), sql`${schema.leads.source} <> ${IMPORT_SOURCE}`)) : [];
+  const digits = (p: string | null) => (p ?? "").replace(/\D/g, "").slice(-10);
+  const leads = parsed.filter((l) => !live.some((x) => Math.abs(x.createdAt.getTime() - l.createdAt.getTime()) < 36 * 3600e3
+    && ((l.email && x.email?.toLowerCase() === l.email.toLowerCase()) || (digits(l.phone).length === 10 && digits(x.phone) === digits(l.phone)))));
   let added = 0;
   for (let k = 0; k < leads.length; k += 50) {
     const rows = leads.slice(k, k + 50).map((l) => ({
@@ -121,7 +129,7 @@ async function importSheet(clientId: string, form: FormData) {
     const done = await db.insert(schema.leads).values(rows).onConflictDoNothing().returning({ id: schema.leads.id });
     added += done.length;
   }
-  redirect(`/c/${clientId}/setup?i=${added}-${leads.length - added}-${skipped}#import`);
+  redirect(`/c/${clientId}/setup?i=${added}-${parsed.length - added}-${skipped}#import`);
 }
 
 async function saveCost(clientId: string, form: FormData) {
@@ -338,12 +346,12 @@ export default async function Setup({ params, searchParams }: { params: Promise<
 
       <section className="panel" id="import">
         <div className="ph"><h2>Import past leads</h2><span>from the old Google Sheets lead tracker or a Jotform export</span></div>
-        <p style={{ margin: 0, fontSize: 14 }}>In the client&apos;s lead sheet, open the <b>Leads</b> tab and choose File, Download, Comma-separated values (.csv). Upload that file here. Leads keep their original date and tracking (UTMs, landing page, referrer, gclid). Importing the same file again skips leads already brought in, and no lead emails are sent.</p>
+        <p style={{ margin: 0, fontSize: 14 }}>In the client&apos;s lead sheet, open the <b>Leads</b> tab and choose File, Download, Comma-separated values (.csv). Upload that file here. For a Jotform client, open the form&apos;s table in Jotform Tables and download it as CSV. Leads keep their original date and tracking (UTMs, landing page, referrer, gclid). Importing the same file again skips leads already brought in, as well as leads that already arrived live, and no lead emails are sent.</p>
         <form action={importSheet.bind(null, client.id)} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <input type="file" name="file" accept=".csv,text/csv" required />
           <SubmitButton className="btn" type="submit">Import leads</SubmitButton>
         </form>
-        {i === "bad" && <p className="notice">That file doesn&apos;t look like the old tracker&apos;s Leads tab (needs &quot;Lead ID&quot; and &quot;Received At&quot;) or a Jotform export (needs &quot;Submission ID&quot; and &quot;Submission Date&quot;).</p>}
+        {i === "bad" && <p className="notice">That file doesn&apos;t look like the old tracker&apos;s Leads tab (needs &quot;Lead ID&quot; and &quot;Received At&quot;) or a Jotform export (needs &quot;Submission Date&quot;).</p>}
         {i && i !== "bad" && <p className="notice">Imported {imported} lead{imported === 1 ? "" : "s"}.{alreadyHad ? ` ${alreadyHad} were already here and were skipped.` : ""}{unreadable ? ` ${unreadable} rows had no ID or date and were skipped.` : ""}</p>}
       </section>
 
