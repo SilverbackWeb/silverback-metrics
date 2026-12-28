@@ -3,15 +3,16 @@ import Link from "next/link";
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
-import { leadsInMonth, resolveMonth } from "@/lib/queries";
+import { leadsInMonth } from "@/lib/queries";
 import { monthLabel, monthRange, money, summarize } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
+import { resolveMonthPeriod } from "@/lib/period";
 
-export default async function Ads({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ m?: string }> }) {
+export default async function Ads({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ m?: string; r?: string }> }) {
   const { clientId } = await params;
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
-  const mo = resolveMonth((await searchParams).m, tz);
+  const mo = resolveMonthPeriod(await searchParams, tz);
   const { start, end } = monthRange(mo.ym, tz);
   const day = (d: Date) => d.toISOString().slice(0, 10);
   const [leads, allSpend, [adsInt]] = await Promise.all([
@@ -59,7 +60,7 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
   const base = `/c/${client.id}/ads`;
 
   return (
-    <ClientShell client={client} active="ads" isAgency={user.isAgency} month={{ label: monthLabel(mo.ym), prev: mo.prev, next: mo.next, base }}>
+    <ClientShell client={client} active="ads" isAgency={user.isAgency} period={mo} base={base}>
       <div><h1 className="vt">Google Ads</h1><p className="vsub">Spend from Google Ads, matched to the real calls and forms it produced.</p></div>
       <div className="kpis">
         <div className="kpi"><span className="l">Ad spend</span><span className="v">{connected ? money(totalCost * 100) : "—"}</span><span className="d">{noSpendYet ? "Google sends spend the next day" : connected ? `${spend.reduce((a, r) => a + r.clicks, 0).toLocaleString()} clicks` : "connect Google Ads to see spend"}</span></div>
