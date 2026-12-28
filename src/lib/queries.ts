@@ -20,7 +20,7 @@ export async function leadsInMonth(clientId: string, ym: string, tz: string) {
 export async function leadsBetween(clientId: string, start: Date, end: Date) {
   const rows = await db.select().from(schema.leads)
     .where(and(eq(schema.leads.clientId, clientId), gte(schema.leads.createdAt, start), lt(schema.leads.createdAt, end)))
-    .orderBy(desc(schema.leads.createdAt));
+    .orderBy(desc(schema.leads.createdAt), desc(schema.leads.id));
   return rows.map(withDisplayChannel);
 }
 
