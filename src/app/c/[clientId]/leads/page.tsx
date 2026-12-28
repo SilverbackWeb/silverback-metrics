@@ -6,10 +6,10 @@ import { resolvePeriod } from "@/lib/period";
 import { CHANNEL_ORDER, TRACKING_UPGRADE_LABEL, money } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
 import { ChannelTag, chLabel } from "@/components/ui";
-import { budgetOf, budgetUnder } from "@/lib/budget";
+import { budgetOf } from "@/lib/budget";
+import { BUDGET_LINE, filterLeads, listFilters, listQuery } from "@/lib/lead-list";
 
 const STATUSES = ["new", "qualified", "won", "lost", "spam"] as const;
-const BUDGET_LINE = 40_000; // "Hide budgets under $40k"
 
 export default async function Leads({ params, searchParams }: {
   params: Promise<{ clientId: string }>;
@@ -19,13 +19,9 @@ export default async function Leads({ params, searchParams }: {
   const sp = await searchParams;
   const { client, user } = await requireClient(clientId);
   const period = resolvePeriod(sp, client.timezone);
-  const all = (await leadsBetween(client.id, period.start, period.end)).map((l) => ({ ...l, budget: budgetOf(l.raw) }));
-  const budgets = [...new Set(all.map((l) => l.budget).filter((b): b is string => !!b))].sort();
-  const budgetOk = (b: string | null) => !sp.budget || (sp.budget === "hide_under" ? !budgetUnder(b, BUDGET_LINE) : b === sp.budget);
-  const q = (sp.q ?? "").trim().toLowerCase();
-  const rows = all.filter((l) =>
-    (!sp.ch || l.channel === sp.ch) && (!sp.type || l.type === sp.type) && (!sp.status || (sp.status === "real" ? l.status !== "spam" : l.status === sp.status)) && budgetOk(l.budget) &&
-    (!q || [l.name, l.email, l.phone, l.utmCampaign, l.adsCampaignName, l.adsKeyword, l.utmTerm, l.message].join(" ").toLowerCase().includes(q)));
+  const all = await leadsBetween(client.id, period.start, period.end);
+  const budgets = [...new Set(all.map((l) => budgetOf(l.raw)).filter((b): b is string => !!b))].sort();
+  const rows = filterLeads(all, listFilters(sp));
   const spamShown = rows.filter((l) => l.status === "spam").length; // listed here, never counted on Overview or reports
   const base = `/c/${client.id}`;
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric" });
@@ -33,6 +29,7 @@ export default async function Leads({ params, searchParams }: {
   const thisYear = new Date().toLocaleDateString("en-US", { timeZone: client.timezone, year: "numeric" });
   const when = (d: Date) => (d.toLocaleDateString("en-US", { timeZone: client.timezone, year: "numeric" }) === thisYear ? fmt : fmtY).format(d);
   const [pk, pv] = period.query.split("=");
+  const listQ = listQuery({ [pk]: pv, ...listFilters(sp) }); // lead links carry the list so Previous / Next can walk it
   const tm = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, hour: "numeric", minute: "2-digit" });
   const channelsPresent = CHANNEL_ORDER.filter((c) => all.some((l) => l.channel === c));
 
@@ -56,7 +53,7 @@ export default async function Leads({ params, searchParams }: {
           <tbody>
             {rows.length === 0 && <tr><td colSpan={budgets.length > 0 ? 7 : 6} className="empty">{all.length ? "No leads match these filters." : period.kind === "range" ? `No leads from ${period.dates} yet.` : `No leads in ${period.label} yet.`}</td></tr>}
             {rows.map((l) => {
-              const href = `${base}/leads/${l.id}?${period.query}`;
+              const href = `${base}/leads/${l.id}?${listQ}`;
               const camp = l.adsCampaignName ?? l.utmCampaign;
               const kw = l.adsKeyword ?? l.utmTerm;
               return (
