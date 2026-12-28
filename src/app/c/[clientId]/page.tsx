@@ -49,7 +49,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
       <div className="kpis">
         <div className="kpi"><span className="l">Leads</span><span className="v">{s.leads}</span><span className="d"><Delta pct={pctChange(s.leads, p.leads)} vs={prevName} /></span></div>
         <div className="kpi"><span className="l">Qualified leads</span><span className="v">{s.qualified}</span><span className="d"><Delta pct={pctChange(s.qualified, p.qualified)} vs={prevName} /></span></div>
-        <div className="kpi"><span className="l">Calls · forms</span><span className="v">{s.calls} · {s.forms}</span><span className="d">{s.spam ? `${s.spam} spam filtered out` : isMonth ? "No spam this month" : "No spam in this period"}</span></div>
+        <div className="kpi"><span className="l">Calls · forms</span><span className="v">{s.calls} · {s.forms}</span><span className="d">{s.spam ? <Link href={`${base}/leads?${mo.query}&status=spam`}>{s.spam} marked spam, not counted</Link> : isMonth ? "No spam this month" : "No spam in this period"}</span></div>
         <div className="kpi"><span className="l">Won revenue</span><span className="v">{money(s.wonCents)}</span><span className="d">{s.won} job{s.won === 1 ? "" : "s"} marked won</span></div>
       </div>
       {hasCost && (

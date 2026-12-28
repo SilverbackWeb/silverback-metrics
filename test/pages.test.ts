@@ -86,6 +86,16 @@ describe("date period", () => {
     expect(ls).toContain(`/leads/${leadId}?r=ytd`);
     const ads = await render((await import("@/app/c/[clientId]/ads/page")).default(p));
     expect(ads).toContain(`href="/c/${gateway}/leads?r=ytd"`);
+    expect(ads).toContain(`leads?r=ytd&amp;ch=google_ads`);
+    expect(ads).toContain('<option value="ytd" selected="">');
+    const seo = await render((await import("@/app/c/[clientId]/seo/page")).default({ ...p, searchParams: Promise.resolve({ r: "ytd" }) }));
+    expect(seo).toContain('<option value="ytd" selected="">');
+    expect(seo).toContain(`leads?r=ytd&amp;ch=organic_search`);
+    const local = await render((await import("@/app/c/[clientId]/local/page")).default({ ...p, searchParams: Promise.resolve({ r: "ly" }) }));
+    expect(local).toContain(`Showing rankings as of Dec 31, ${new Date().getFullYear() - 1}`);
+    const rep = await render((await import("@/app/c/[clientId]/report/page")).default(p));
+    expect(rep).not.toContain('<option value="ytd" selected="">');
+    expect(rep).toContain(`href="/c/${gateway}/leads?r=ytd"`);
   });
   it("a month picked on Overview carries to the other tabs", async () => {
     await as(agencyId, "Mike", true);

@@ -3,20 +3,21 @@ import Link from "next/link";
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
-import { leadsInMonth } from "@/lib/queries";
-import { monthLabel, monthRange, money, summarize } from "@/lib/reports";
+import { leadsBetween } from "@/lib/queries";
+import { money, summarize } from "@/lib/reports";
 import { ClientShell } from "@/components/ClientShell";
-import { resolveMonthPeriod } from "@/lib/period";
+import { periodText, resolvePeriod } from "@/lib/period";
 
 export default async function Ads({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ m?: string; r?: string }> }) {
   const { clientId } = await params;
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
-  const mo = resolveMonthPeriod(await searchParams, tz);
-  const { start, end } = monthRange(mo.ym, tz);
+  const mo = resolvePeriod(await searchParams, tz);
+  const { start, end } = mo;
+  const when = periodText(mo);
   const day = (d: Date) => d.toISOString().slice(0, 10);
   const [leads, allSpend, [adsInt]] = await Promise.all([
-    leadsInMonth(client.id, mo.ym, tz),
+    leadsBetween(client.id, start, end),
     db.select({
       campaignId: schema.adsDaily.campaignId, name: sql<string>`max(${schema.adsDaily.campaignName})`,
       clicks: sql<number>`sum(${schema.adsDaily.clicks})::int`, cost: sql<number>`sum(${schema.adsDaily.costMicros})::float8`,
@@ -60,7 +61,7 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
   const base = `/c/${client.id}/ads`;
 
   return (
-    <ClientShell client={client} active="ads" isAgency={user.isAgency} period={mo} base={base}>
+    <ClientShell client={client} active="ads" isAgency={user.isAgency} period={mo} base={base} ranges>
       <div><h1 className="vt">Google Ads</h1><p className="vsub">Spend from Google Ads, matched to the real calls and forms it produced.</p></div>
       <div className="kpis">
         <div className="kpi"><span className="l">Ad spend</span><span className="v">{connected ? money(totalCost * 100) : "—"}</span><span className="d">{noSpendYet ? "Google sends spend the next day" : connected ? `${spend.reduce((a, r) => a + r.clicks, 0).toLocaleString()} clicks` : "connect Google Ads to see spend"}</span></div>
@@ -68,13 +69,13 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
         <div className="kpi"><span className="l">Cost per lead</span><span className="v">{connected && !noSpendYet && s.leads ? money((totalCost / s.leads) * 100) : "—"}</span><span className="d">spend ÷ real leads</span></div>
         <div className="kpi"><span className="l">Won revenue</span><span className="v">{money(s.wonCents)}</span><span className="d">{s.won} job{s.won === 1 ? "" : "s"} from Ads</span></div>
       </div>
-      {noSpendYet && <p className="notice">No Google Ads spend synced for {monthLabel(mo.ym)} yet. Google reports each day&apos;s spend the next day, and it syncs overnight.</p>}
+      {noSpendYet && <p className="notice">No Google Ads spend synced for {when} yet. Google reports each day&apos;s spend the next day, and it syncs overnight.</p>}
       {!connected && <p className="notice">Google Ads isn&apos;t connected for this client yet. Leads from ads already show here (we see the Google click ID on every ad visit); spend, clicks and cost per lead appear once the account is connected.</p>}
       <section className="panel"><div className="ph"><h2>Campaigns</h2><span>{connected ? "\"Google says\" is what Ads reports; Leads are the ones we actually received" : "leads by campaign"}</span></div>
         <div className="tbl"><table>
           <thead><tr><th>Campaign</th>{connected && <><th className="n">Spend</th><th className="n hide-s">Clicks</th><th className="n hide-s">Google says</th></>}<th className="n">Leads</th><th className="n">Qualified</th>{connected && <th className="n">Cost / lead</th>}</tr></thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={7} className="empty">No ad leads in {monthLabel(mo.ym)}.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={7} className="empty">No ad leads in {when}.</td></tr>}
             {rows.map((r) => <tr key={r.name}><td>{r.name}</td>
               {connected && <><td className="n">{money((r.cost ?? 0) * 100)}</td><td className="n hide-s">{r.clicks}</td><td className="n hide-s">{Math.round(r.conv ?? 0)}</td></>}
               <td className="n"><b>{r.leads}</b></td><td className="n">{r.qualified}</td>
@@ -89,17 +90,17 @@ export default async function Ads({ params, searchParams }: { params: Promise<{ 
         </section>
       )}
       <section className="panel"><div className="ph"><h2>Local Services Ads</h2><span>Google Guaranteed / Screened</span></div>
-        {!hasLsa ? <p className="empty">{connected ? `No Local Services activity in ${monthLabel(mo.ym)}.` : "Local Services leads (calls and messages), spend and cost per lead show here once the Google Ads account is connected."}</p> : (<>
+        {!hasLsa ? <p className="empty">{connected ? `No Local Services activity in ${when}.` : "Local Services leads (calls and messages), spend and cost per lead show here once the Google Ads account is connected."}</p> : (<>
           <div className="kpis">
             <div className="kpi"><span className="l">LSA spend</span><span className="v">{money(lsaSpend * 100)}</span><span className="d">charged leads only</span></div>
             <div className="kpi"><span className="l">LSA leads</span><span className="v">{lsa.leads}</span><span className="d">{lsa.calls} calls · {lsaLeads.filter((l) => l.type === "chat").length} messages</span></div>
             <div className="kpi"><span className="l">Cost per LSA lead</span><span className="v">{lsa.leads ? money((lsaSpend / lsa.leads) * 100) : "—"}</span><span className="d">spend ÷ leads</span></div>
             <div className="kpi"><span className="l">Won revenue</span><span className="v">{money(lsa.wonCents)}</span><span className="d">{lsa.won} job{lsa.won === 1 ? "" : "s"}</span></div>
           </div>
-          <p className="foot"><Link href={`/c/${client.id}/leads?m=${mo.ym}&ch=local_services`}>See Local Services leads →</Link></p>
+          <p className="foot"><Link href={`/c/${client.id}/leads?${mo.query}&ch=local_services`}>See Local Services leads →</Link></p>
         </>)}
       </section>
-      <p className="foot"><Link href={`/c/${client.id}/leads?m=${mo.ym}&ch=google_ads`}>See every ad lead →</Link></p>
+      <p className="foot"><Link href={`/c/${client.id}/leads?${mo.query}&ch=google_ads`}>See every ad lead →</Link></p>
     </ClientShell>
   );
 }

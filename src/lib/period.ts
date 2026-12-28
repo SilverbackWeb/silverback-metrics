@@ -1,7 +1,7 @@
 /**
  * The date period a dashboard page shows. It is one setting for the whole client dashboard: the tab links
  * carry it (?m=YYYY-MM for one month, ?r=KEY for a range), so switching tabs keeps it.
- * Pages that only work month by month (Ads, Local, SEO, Monthly report) show the current month for a range.
+ * The Monthly report only works month by month: it shows the current month for a range.
  */
 import { currentMonth, monthLabel, shiftMonth, zonedMidnight } from "./reports";
 
@@ -128,3 +128,6 @@ export function periodQuery(sp: { m?: unknown; r?: unknown }) {
   if (typeof sp.m === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.m)) return `m=${sp.m}`;
   return undefined;
 }
+
+/** The period for "No leads in …" sentences: "December 2026" or "Sep 30 – Dec 28, 2026". */
+export const periodText = (p: Period) => (p.kind === "month" ? p.label : p.dates);
