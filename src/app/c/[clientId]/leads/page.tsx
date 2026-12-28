@@ -24,8 +24,9 @@ export default async function Leads({ params, searchParams }: {
   const budgetOk = (b: string | null) => !sp.budget || (sp.budget === "hide_under" ? !budgetUnder(b, BUDGET_LINE) : b === sp.budget);
   const q = (sp.q ?? "").trim().toLowerCase();
   const rows = all.filter((l) =>
-    (!sp.ch || l.channel === sp.ch) && (!sp.type || l.type === sp.type) && (!sp.status || l.status === sp.status) && budgetOk(l.budget) &&
+    (!sp.ch || l.channel === sp.ch) && (!sp.type || l.type === sp.type) && (!sp.status || (sp.status === "real" ? l.status !== "spam" : l.status === sp.status)) && budgetOk(l.budget) &&
     (!q || [l.name, l.email, l.phone, l.utmCampaign, l.adsCampaignName, l.adsKeyword, l.utmTerm, l.message].join(" ").toLowerCase().includes(q)));
+  const spamShown = rows.filter((l) => l.status === "spam").length; // listed here, never counted on Overview or reports
   const base = `/c/${client.id}`;
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric" });
   const fmtY = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric", year: "numeric" });
@@ -42,14 +43,14 @@ export default async function Leads({ params, searchParams }: {
         <input type="hidden" name={pk} value={pv} />
         <select name="ch" defaultValue={sp.ch ?? ""} aria-label="Source"><option value="">All sources</option>{channelsPresent.map((c) => <option key={c} value={c}>{chLabel(c)}</option>)}</select>
         <select name="type" defaultValue={sp.type ?? ""} aria-label="Lead type"><option value="">Calls and forms</option><option value="call">Calls</option><option value="form">Forms</option></select>
-        <select name="status" defaultValue={sp.status ?? ""} aria-label="Status"><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>
+        <select name="status" defaultValue={sp.status ?? ""} aria-label="Status"><option value="">Any status</option><option value="real">Everything but spam</option>{STATUSES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>
         {budgets.length > 0 && <select name="budget" defaultValue={sp.budget ?? ""} aria-label="Budget"><option value="">Any budget</option>
           <option value="hide_under">Hide budgets under ${BUDGET_LINE / 1000}k</option>{budgets.map((b) => <option key={b} value={b}>Budget: {b}</option>)}</select>}
         <input type="search" name="q" defaultValue={sp.q ?? ""} placeholder="Search name, campaign, keyword" aria-label="Search leads" />
         <SubmitButton className="btn ghost" type="submit">Filter</SubmitButton>
       </form>
       <section className="panel">
-        <div className="ph"><h2>{rows.length} lead{rows.length === 1 ? "" : "s"}</h2><span>{period.kind === "range" ? `${period.label}, ${period.dates}` : period.label} · newest first</span></div>
+        <div className="ph"><h2>{rows.length} lead{rows.length === 1 ? "" : "s"}{spamShown > 0 && rows.length > spamShown ? ` · ${spamShown} marked spam` : ""}</h2><span>{period.kind === "range" ? `${period.label}, ${period.dates}` : period.label} · newest first</span></div>
         <div className="tbl"><table>
           <thead><tr><th>Lead</th><th>Source</th><th className="hide-s">Campaign / keyword</th>{budgets.length > 0 && <th className="hide-s">Budget</th>}<th>Status</th><th className="n hide-s">Value</th><th className="n">When</th></tr></thead>
           <tbody>
@@ -74,6 +75,7 @@ export default async function Leads({ params, searchParams }: {
           </tbody>
         </table></div>
       </section>
+      {spamShown > 0 && rows.length > spamShown && <p className="foot">Leads marked spam are listed here but not counted on Overview or in reports. <Link href={`${base}/leads?${period.query}&status=real`}>Hide spam</Link></p>}
       {rows.some((l) => l.channel === "unattributed") && <p className="foot">&quot;Unattributed (old tracker)&quot; leads came in before tracking was upgraded in {TRACKING_UPGRADE_LABEL}. The old tracker didn&apos;t record how they found the website.</p>}
     </ClientShell>
   );
