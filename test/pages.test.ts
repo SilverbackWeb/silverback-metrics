@@ -14,6 +14,7 @@ vi.mock("next/headers", () => ({
 vi.mock("next/navigation", () => ({
   redirect: (u: string) => { throw new Error(`REDIRECT ${u}`); },
   notFound: () => { throw new Error("NOT_FOUND"); },
+  useRouter: () => ({ push: () => {} }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
@@ -62,12 +63,38 @@ describe("pages as the Silverback team", () => {
     const ls = await render((await import("@/app/c/[clientId]/leads/page")).default(p));
     expect(ls).toContain("Jane Doe");
     expect(ls).toContain("Call · 3m 5s");
-    const ld = await render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: gateway, leadId }) }));
+    const ld = await render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: gateway, leadId }), searchParams: Promise.resolve({}) }));
     expect(ld).toContain("Arrived · Google Ads");
     expect(ld).toContain("Sale amount");
     const st = await render((await import("@/app/c/[clientId]/setup/page")).default(p));
     expect(st).toContain("/api/ingest/elementor/gw7k2q?token=tok");
     expect(st).toContain("Dana Keller");
+  });
+});
+
+describe("date period", () => {
+  it("a range shows on Overview and Leads, and the tab links keep it", async () => {
+    await as(agencyId, "Mike", true);
+    const p = { params: Promise.resolve({ clientId: gateway }), searchParams: Promise.resolve({ r: "ytd" }) };
+    const ov = await render((await import("@/app/c/[clientId]/page")).default(p));
+    expect(ov).toContain("This year at a glance");
+    expect(ov).toContain("Leads by month");
+    expect(ov).toContain(`href="/c/${gateway}/leads?r=ytd"`);
+    const ls = await render((await import("@/app/c/[clientId]/leads/page")).default(p));
+    expect(ls).toContain("Jane Doe");
+    expect(ls).toContain("This year, Jan 1");
+    expect(ls).toContain(`/leads/${leadId}?r=ytd`);
+    const ads = await render((await import("@/app/c/[clientId]/ads/page")).default(p));
+    expect(ads).toContain(`href="/c/${gateway}/leads?r=ytd"`);
+  });
+  it("a month picked on Overview carries to the other tabs", async () => {
+    await as(agencyId, "Mike", true);
+    const p = { params: Promise.resolve({ clientId: gateway }), searchParams: Promise.resolve({ m: "2026-10" }) };
+    const ov = await render((await import("@/app/c/[clientId]/page")).default(p));
+    expect(ov).toContain(`href="/c/${gateway}/leads?m=2026-10"`);
+    expect(ov).toContain(`href="/c/${gateway}/report?m=2026-10"`);
+    const ld = await render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: gateway, leadId }), searchParams: Promise.resolve({ m: "2026-10" }) }));
+    expect(ld).toContain(`/c/${gateway}/leads?m=2026-10`);
   });
 });
 
@@ -149,14 +176,14 @@ describe("pages as a client owner", () => {
     await expect(render((await import("@/app/c/[clientId]/setup/page")).default(p(gateway)))).rejects.toThrow("NOT_FOUND");
     await expect(render((await import("@/app/c/[clientId]/log/page")).default(p(gateway)))).rejects.toThrow("NOT_FOUND");
     await expect(render((await import("@/app/c/[clientId]/log/pdf/page")).default(p(gateway)))).rejects.toThrow("NOT_FOUND");
-    const ld = await render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: gateway, leadId }) }));
+    const ld = await render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: gateway, leadId }), searchParams: Promise.resolve({}) }));
     expect(ld).toContain('name="sale"');
     expect(ld).not.toContain("Setup");
     expect(ld).not.toContain("Work log");
   });
   it("cannot open a lead through another client's URL", async () => {
     await as(agencyId, "Mike", true);
-    await expect(render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: other, leadId }) }))).rejects.toThrow("NOT_FOUND");
+    await expect(render((await import("@/app/c/[clientId]/leads/[leadId]/page")).default({ params: Promise.resolve({ clientId: other, leadId }), searchParams: Promise.resolve({}) }))).rejects.toThrow("NOT_FOUND");
   });
 });
 

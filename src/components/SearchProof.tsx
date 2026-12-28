@@ -9,20 +9,22 @@ const n = (v: number) => v.toLocaleString("en-US");
 const short = (ym: string) => monthLabel(ym).split(" ")[0];
 
 /** Explains the "Unattributed (old tracker)" leads, and gives the GA4-based organic estimate when there is one. */
-export function UnattributedNote({ count, estimate, ym, base }: { count: number; estimate: Estimate; ym: string; base?: string }) {
+/** label/query: for a date range instead of one month ("last 90 days", "r=90d"). */
+export function UnattributedNote({ count, estimate, ym, base, label, query }: { count: number; estimate: Estimate; ym: string; base?: string; label?: string; query?: string }) {
   if (!count) return null;
+  const when = label ?? short(ym);
   return (
-    <section className="panel"><div className="ph"><h2>About the unattributed leads</h2><span>{count} lead{count === 1 ? "" : "s"} in {short(ym)}</span></div>
+    <section className="panel"><div className="ph"><h2>About the unattributed leads</h2><span>{count} lead{count === 1 ? "" : "s"} in {when}</span></div>
       <p className="note">
         These are real leads, but the old tracker didn&apos;t record how the person found the website.
         Tracking was upgraded in {TRACKING_UPGRADE_LABEL}, and leads since then keep their original source.
-        {base && <> <a href={`${base}/leads?m=${ym}&ch=unattributed`}>See these leads →</a></>}
+        {base && <> <a href={`${base}/leads?${query ?? `m=${ym}`}&ch=unattributed`}>See these leads →</a></>}
       </p>
       {estimate && (
         <div className="estimate">
           <span className="l">Estimated from Google search <em>estimate</em></span>
           <span className="v">about {estimate.leads} of {estimate.of}</span>
-          <span className="d">Google search (Organic Search) brought {estimate.sharePct}% of the {n(estimate.sessions)} website visits in {short(ym)}, per Google Analytics.
+          <span className="d">Google search (Organic Search) brought {estimate.sharePct}% of the {n(estimate.sessions)} website visits in {when}, per Google Analytics.
             If the unattributed leads arrived in the same mix, about {estimate.leads} came from Google search. This is an estimate and is not counted in the Organic Search row.</span>
         </div>
       )}

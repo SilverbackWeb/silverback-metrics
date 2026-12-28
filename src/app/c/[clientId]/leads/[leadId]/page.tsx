@@ -10,10 +10,12 @@ import { updateLead } from "./actions";
 import { loadLead } from "@/lib/queries";
 import { STATUSES } from "./statuses";
 import { ClientShell } from "@/components/ClientShell";
+import { periodQuery } from "@/lib/period";
 import { ChannelTag, chColor } from "@/components/ui";
 
-export default async function LeadPage({ params }: { params: Promise<{ clientId: string; leadId: string }> }) {
+export default async function LeadPage({ params, searchParams }: { params: Promise<{ clientId: string; leadId: string }>; searchParams: Promise<{ m?: string; r?: string }> }) {
   const { clientId, leadId } = await params;
+  const keep = periodQuery(await searchParams);
   const { client, user, can } = await requireClient(clientId);
   const lead = await loadLead(client.id, leadId);
   const edits = await db.select().from(schema.leadEdits).where(eq(schema.leadEdits.leadId, lead.id)).orderBy(desc(schema.leadEdits.createdAt)).limit(20);
@@ -24,9 +26,9 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
   const fieldName: Record<string, string> = { status: "status", value: "lead value", sale: "sale amount" };
 
   return (
-    <ClientShell client={client} active="leads" isAgency={user.isAgency}>
+    <ClientShell client={client} active="leads" isAgency={user.isAgency} keep={keep}>
       <div className="vhead">
-        <div><p className="vsub" style={{ margin: 0 }}><Link href={`/c/${client.id}/leads`}>← All leads</Link></p>
+        <div><p className="vsub" style={{ margin: 0 }}><Link href={`/c/${client.id}/leads${keep ? `?${keep}` : ""}`}>← All leads</Link></p>
           <h1 className="vt">{lead.name || lead.email || lead.phone || "Unknown lead"}</h1>
           <p className="vsub">{lead.type === "call" ? "Phone call" : "Form lead"} · {when.format(lead.createdAt)} · <ChannelTag channel={lead.channel} /></p></div>
         <span className={`st ${lead.status}`}>{lead.status}</span>
@@ -62,10 +64,10 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
           <p className="sect">Lead outcome</p>
           {can.editLeads ? (
             <div className="edit">
-              <form action={action} className="seg" aria-label="Lead status">
+              <form action={action} className="seg" aria-label="Lead status">{keep && <input type="hidden" name="keep" value={keep} />}
                 {STATUSES.map((s) => <SubmitButton key={s} name="status" value={s} aria-pressed={lead.status === s} type="submit">{s[0].toUpperCase() + s.slice(1)}</SubmitButton>)}
               </form>
-              <form action={action} className="money">
+              <form action={action} className="money">{keep && <input type="hidden" name="keep" value={keep} />}
                 <label htmlFor="value">Lead value ($)<input id="value" name="value" inputMode="decimal" defaultValue={lead.valueCents != null ? lead.valueCents / 100 : ""} /></label>
                 <label htmlFor="sale">Sale amount ($)<input id="sale" name="sale" inputMode="decimal" placeholder="if won" defaultValue={lead.saleCents != null ? lead.saleCents / 100 : ""} /></label>
                 <SubmitButton className="btn" type="submit">Save</SubmitButton>

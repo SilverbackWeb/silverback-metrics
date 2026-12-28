@@ -7,12 +7,13 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/db";
 import { requireClient } from "@/lib/access";
-import { channelCostsInMonth, leadsInMonth, phoneClicksInMonth, resolveMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
+import { channelCostsInMonth, leadsInMonth, phoneClicksInMonth, searchByMonth, visitsInMonth } from "@/lib/queries";
 import { PhoneClicks } from "@/components/PhoneClicks";
 import { AiVisibility, loadAiVisibility } from "@/components/AiVisibility";
 import { TRACKING_UPGRADE_LABEL, channelRoi, estimateOrganic, money, monthLabel, monthRange, pct, pctChange, summarize, topLandingPages } from "@/lib/reports";
 import { SearchProof, UnattributedNote } from "@/components/SearchProof";
 import { ClientShell } from "@/components/ClientShell";
+import { resolveMonthPeriod } from "@/lib/period";
 import { ChannelTag, Delta } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
 
@@ -28,12 +29,12 @@ async function saveSummary(clientId: string, month: string, form: FormData) {
   redirect(`/c/${clientId}/report?m=${month}&saved=1`);
 }
 
-export default async function Report({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ m?: string; saved?: string }> }) {
+export default async function Report({ params, searchParams }: { params: Promise<{ clientId: string }>; searchParams: Promise<{ m?: string; r?: string; saved?: string }> }) {
   const { clientId } = await params;
   const sp = await searchParams;
   const { client, user } = await requireClient(clientId);
   const tz = client.timezone;
-  const mo = resolveMonth(sp.m, tz);
+  const mo = resolveMonthPeriod(sp, tz);
   const { start, end } = monthRange(mo.ym, tz);
   const day = (d: Date) => d.toISOString().slice(0, 10);
   const leadsP = leadsInMonth(client.id, mo.ym, tz);
@@ -65,7 +66,7 @@ export default async function Report({ params, searchParams }: { params: Promise
   const unattributed = roi.rows.find((r) => r.channel === "unattributed")?.leads ?? 0;
 
   return (
-    <ClientShell client={client} active="report" isAgency={user.isAgency} month={{ label: monthLabel(mo.ym), prev: mo.prev, next: mo.next, base }}>
+    <ClientShell client={client} active="report" isAgency={user.isAgency} period={mo} base={base}>
       <div className="noprint filters" style={{ justifyContent: "space-between" }}>
         <p className="vsub" style={{ margin: 0 }}>Your monthly report. Use the button to print it or save it as a PDF.</p>
         <PrintButton />
