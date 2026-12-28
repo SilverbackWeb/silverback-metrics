@@ -10,6 +10,8 @@ const DAY = 864e5;
 export type VerifyFacts = {
   now: Date;
   site: { lastSeenAt: Date | null; lastFieldSeenAt: Date | null } | null;
+  /** Last time the snippet saw a Jotform embed on this site, and the last Jotform entry that carried sb_vid. */
+  jotform?: { lastEmbedSeenAt: Date | null; lastVidLeadAt: Date | null } | null;
   lastLeadAt: Date | null;
   leadsWithSource: number;
   lastTestLeadAt: Date | null; // a lead whose utm_source is "test"
@@ -42,16 +44,26 @@ export function verifyChecks(f: VerifyFacts): Check[] {
         detail: within(s.lastSeenAt, 1) ? `Last heard from ${ago(s.lastSeenAt, now)}` : `Last heard from ${ago(s.lastSeenAt, now)}. Load a page on the site; if this stays yellow, the snippet or GTM tag was removed.` }
     : { status: "bad", title: "Tracking code is on the site", detail: "Not seen yet. Paste the snippet in the site header (or the GTM tag) and load a page." });
 
-  out.push(within(s?.lastFieldSeenAt ?? null, 7)
-    ? { status: "good", title: "Hidden sb_data field found on a form", detail: `Last found ${ago(s!.lastFieldSeenAt, now)}` }
-    : { status: "bad", title: "Hidden sb_data field found on a form", detail: s?.lastFieldSeenAt ? `Not seen for ${ago(s.lastFieldSeenAt, now)?.replace(" ago", "")}. Check each Elementor form still has the Hidden field with ID sb_data.` : "Not found yet. Add a Hidden field with ID sb_data to each Elementor form." });
+  const jf = f.jotform;
+  const FIELD = "Tracking field found on a form";
+  if (within(s?.lastFieldSeenAt ?? null, 7)) {
+    out.push({ status: "good", title: FIELD, detail: `Elementor sb_data field last found ${ago(s!.lastFieldSeenAt, now)}` });
+  } else if (jf?.lastVidLeadAt) {
+    out.push({ status: "good", title: FIELD, detail: `Jotform sb_vid field is working · last entry with it ${ago(jf.lastVidLeadAt, now)}` });
+  } else if (jf?.lastEmbedSeenAt) {
+    out.push({ status: "warn", title: FIELD, detail: "Jotform embed found on the site, but no Jotform entry with an sb_vid value has arrived yet. Add the hidden sb_vid field and the webhook (Install step 2), then submit a test entry." });
+  } else {
+    out.push({ status: "bad", title: FIELD, detail: s?.lastFieldSeenAt
+      ? `Not seen for ${ago(s.lastFieldSeenAt, now)?.replace(" ago", "")}. Check each Elementor form still has the Hidden field with ID sb_data, or set up the Jotform (Install step 2).`
+      : "Not found yet. Embed the Jotform on a page of the site with the sb_vid field (Install step 2), or add a Hidden field with ID sb_data to each Elementor form." });
+  }
 
   out.push(f.lastTestLeadAt
     ? { status: "good", title: "Test lead arrived with its source", detail: `Test lead received ${ago(f.lastTestLeadAt, now)} · ${f.leadsWithSource} lead${f.leadsWithSource === 1 ? "" : "s"} with tracking data` }
     : f.leadsWithSource > 0
       ? { status: "good", title: "Leads arriving with their source", detail: `${f.leadsWithSource} lead${f.leadsWithSource === 1 ? "" : "s"} with tracking data · last lead ${ago(f.lastLeadAt, now)}` }
       : { status: f.lastLeadAt ? "warn" : "bad", title: "Leads arriving with their source",
-          detail: f.lastLeadAt ? "Leads are arriving but none carry tracking data. Check the sb_data field and that the snippet loads before the form." : "No leads yet. Submit a test lead with ?utm_source=test on the page URL." });
+          detail: f.lastLeadAt ? "Leads are arriving but none carry tracking data. Check the Jotform sb_vid field (or the Elementor sb_data field) and that the snippet loads on the form page." : "No leads yet. Submit a test lead with ?utm_source=test on the page URL." });
 
   out.push(f.lastCallAt
     ? { status: "good", title: "CallRail calls arriving", detail: `Last call ${ago(f.lastCallAt, now)}` }

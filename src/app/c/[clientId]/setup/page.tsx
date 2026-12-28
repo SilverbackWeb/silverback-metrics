@@ -248,6 +248,17 @@ export default async function Setup({ params, searchParams }: { params: Promise<
       : Promise.resolve([{ at: null }]),
     db.select({ day: sql<string | null>`max(${schema.ga4Daily.day})::text` }).from(schema.ga4Daily).where(eq(schema.ga4Daily.clientId, client.id)),
   ]);
+  // Jotform embeds per site: when the snippet last saw one, and the last Jotform entry that carried sb_vid.
+  const jotformBySite = new Map(await Promise.all(sites.map(async (st) => {
+    const [[embed], [vidLead]] = await Promise.all([
+      db.select({ at: sql<Date | null>`max(${schema.events.ts})` }).from(schema.events)
+        .where(and(eq(schema.events.siteId, st.id), eq(schema.events.type, "field_found"), sql`coalesce((${schema.events.data}->>'jotform')::int, 0) > 0`)),
+      db.select({ at: sql<Date | null>`max(${schema.leads.createdAt})` }).from(schema.leads)
+        .where(and(eq(schema.leads.siteId, st.id), sql`jsonb_typeof(${schema.leads.raw}->'fields') = 'array' and exists (select 1 from jsonb_array_elements(${schema.leads.raw}->'fields') f where f->>'id' ~* '^sb_?vid$' and coalesce(f->>'value', '') <> '')`)),
+    ]);
+    const d = (x: Date | string | null | undefined) => (x ? new Date(x) : null);
+    return [st.id, { lastEmbedSeenAt: d(embed?.at), lastVidLeadAt: d(vidLead?.at) }] as const;
+  })));
   const adsCfg = (adsInt?.config ?? {}) as { autoTagging?: boolean; finalUrlSuffix?: string | null };
   const clientFacts = {
     now: new Date(),
@@ -275,7 +286,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
     <ClientShell client={client} active="setup" isAgency>
       <div><h1 className="vt">Setup &amp; verify</h1><p className="vsub">Only the Silverback team sees this tab. Follow docs/ONBOARDING.md, then check that every line here is green.</p></div>
       {sites.map((s) => {
-        const checks = verifyChecks({ ...clientFacts, site: s, gbpLinkExample: `https://${cleanDomain(s.domain)}/?utm_source=google&utm_medium=organic&utm_campaign=gbp` });
+        const checks = verifyChecks({ ...clientFacts, site: s, jotform: jotformBySite.get(s.id) ?? null, gbpLinkExample: `https://${cleanDomain(s.domain)}/?utm_source=google&utm_medium=organic&utm_campaign=gbp` });
         const hook = `${base}/api/ingest/elementor/${s.siteKey}?token=${s.ingestToken}`;
         const callHook = `${base}/api/ingest/callrail/${s.siteKey}?token=${s.ingestToken}`;
         const formHook = `${base}/api/ingest/form/${s.siteKey}?token=${s.ingestToken}`;
@@ -289,16 +300,23 @@ export default async function Setup({ params, searchParams }: { params: Promise<
             <section className="panel"><div className="ph"><h2>Install</h2></div>
               <p style={{ margin: 0, fontSize: 13.5 }}>1. Paste in the site header (Elementor → Custom Code, Code Snippets, or a Tag Manager Custom HTML tag). This loader form keeps working when SiteGround Optimizer or another plugin combines scripts:</p>
               <pre className="snip">{loaderSnippet(base, s.siteKey)}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>2. On every Elementor form, add a <b>Hidden</b> field with ID <b>sb_data</b>.</p>
-              <p style={{ margin: 0, fontSize: 13.5 }}>3. Add a <b>Webhook</b> action with this URL and turn on <b>Advanced Data</b>:</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}><b>2. Jotform</b> (most clients). The Jotform has to be embedded on a page of this site (iframe or Jotform&apos;s embed code), not linked out to jotform.com, so the snippet can pass the visitor&apos;s source into it.</p>
+              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 4 }}>
+                <li>In the Jotform builder click <b>Add Form Element</b> and add a <b>Short Text</b> field. Label it <b>sb_vid</b>.</li>
+                <li>Open the field&apos;s properties (gear icon) and go to the <b>Advanced</b> tab. Under <b>Field Details</b>, type <b>sb_vid</b> in the <b>Unique Name</b> box (the one with the curly brackets, no # and no spaces). Leave the locked <b>Field IDs</b> box (#input_...) alone.</li>
+                <li>Still on the <b>Advanced</b> tab, turn on <b>Hide Field</b> so visitors don&apos;t see it.</li>
+                <li>Optional backup: add hidden fields the same way with unique names <b>utm_source</b>, <b>utm_medium</b>, <b>utm_campaign</b>, <b>gclid</b>, <b>landing_page</b> and <b>referrer</b>. They&apos;re read too, so the source survives even if the visitor ID is missing.</li>
+                <li>Go to <b>Settings → Integrations</b>, search <b>WebHooks</b>, paste this URL and click <b>Complete Integration</b>:</li>
+              </ul>
+              <pre className="snip">{formHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>Then open the page with <b>?utm_source=test</b> on the URL and submit a test entry. It should show up under Leads with source &quot;test&quot;.</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}><b>3. Elementor forms.</b> On every Elementor form, add a <b>Hidden</b> field and set its <b>ID</b> to <b>sb_data</b> (Advanced tab). Then add a <b>Webhook</b> action with this URL and turn on <b>Advanced Data</b>:</p>
               <pre className="snip">{hook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>4. If the client uses CallRail: in CallRail go to <b>Settings → Integrations → Webhooks</b> and paste this as the <b>Post-Call</b> webhook:</p>
               <pre className="snip">{callHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>5. If the site uses a <b>Jotform</b> embed: in Jotform go to <b>Settings → Integrations → WebHooks</b> and add the URL below. For full tracking, add a <b>Hidden</b> field whose unique name is <b>sb_vid</b> (Jotform&apos;s own utm_source, gclid, landing_page and referrer hidden fields are also read).</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}>5. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
               <pre className="snip">{formHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>6. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
-              <pre className="snip">{formHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>7. If the client runs <b>Google Ads lead forms</b>: in Google Ads go to <b>Assets → Lead form</b>, open the form, then <b>Lead delivery → Webhook integration</b>. Paste this as the <b>Webhook URL</b>:</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}>6. If the client runs <b>Google Ads lead forms</b>: in Google Ads go to <b>Assets → Lead form</b>, open the form, then <b>Lead delivery → Webhook integration</b>. Paste this as the <b>Webhook URL</b>:</p>
               <pre className="snip">{adsLeadHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>and this as the <b>Key</b>, then click <b>Send test data</b>. The test shows up under Leads marked spam (&quot;Google Ads test lead&quot;) and is never emailed to the client:</p>
               <pre className="snip">{s.ingestToken}</pre>

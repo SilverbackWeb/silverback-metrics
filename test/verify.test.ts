@@ -25,7 +25,7 @@ describe("verify checks", () => {
       ga4: { connected: false, lastSyncAt: null, error: null, lastDay: null, needsReconnect: true } });
     expect(verifyChecks({ ...base, ga4: { ...base.ga4!, connected: false, needsReconnect: true } }).find((c) => c.title.startsWith("Google Analytics"))?.detail).toContain("Reconnect Google");
     expect(s["Tracking code is on the site"]).toBe("bad");
-    expect(s["Hidden sb_data field found on a form"]).toBe("bad");
+    expect(s["Tracking field found on a form"]).toBe("bad");
     expect(s["Leads arriving with their source"]).toBe("warn");
     expect(s["Google Ads returning data"]).toBe("bad");
     expect(s["Ads auto-tagging is on"]).toBe("bad");
@@ -33,6 +33,13 @@ describe("verify checks", () => {
     expect(s["Search Console returning data"]).toBe("warn");
     expect(s["Google Business Profile link has our UTMs"]).toBe("warn");
     expect(s["Google Analytics returning data"]).toBe("warn");
+  });
+  it("treats a Jotform embed as found only once an sb_vid entry arrives", () => {
+    const noField = { lastSeenAt: hoursAgo(1), lastFieldSeenAt: null };
+    const title = "Tracking field found on a form";
+    expect(status({ ...base, site: noField, jotform: { lastEmbedSeenAt: hoursAgo(1), lastVidLeadAt: null } })[title]).toBe("warn");
+    expect(status({ ...base, site: noField, jotform: { lastEmbedSeenAt: hoursAgo(1), lastVidLeadAt: hoursAgo(2) } })[title]).toBe("good");
+    expect(status({ ...base, site: noField, jotform: null })[title]).toBe("bad");
   });
   it("credits a ?utm_source=test lead and skips Ads lines when Ads isn't used", () => {
     const c = verifyChecks({ ...base, lastTestLeadAt: hoursAgo(1), ads: null });
