@@ -141,8 +141,12 @@
       var els = document.querySelectorAll('input[type="hidden"][name="form_fields[' + p + ']"], input[type="hidden"][name="' + p + '"]');
       for (var k = 0; k < els.length; k++) if (!els[k].value) els[k].value = src[p];
     }
-    filled += fillJotforms();
-    if (filled && !reportedField) { reportedField = true; send("field_found", { count: filled }); }
+    var sbData = filled;
+    var jotforms = fillJotforms();
+    filled += jotforms;
+    // sbData = Elementor/other sb_data fields; jotform = Jotform embeds (we can't see inside them, so the
+    // Setup tab confirms their sb_vid field from the leads that arrive instead).
+    if (filled && !reportedField) { reportedField = true; send("field_found", { count: filled, sbData: sbData, jotform: jotforms }); }
   }
 
   // Jotform embeds are iframes we can't reach into, so pass the attribution in the iframe URL instead.

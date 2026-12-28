@@ -54,8 +54,12 @@ export async function POST(req: Request) {
   });
 
   const now = new Date();
+  // A Jotform embed alone is not a tracking field (the Setup tab checks Jotform separately), so only an actual
+  // sb_data field counts. Older cached copies of t.js send no breakdown; keep counting those.
+  const d = (b.data ?? {}) as { sbData?: number };
+  const sawField = b.type === "field_found" && (typeof d.sbData !== "number" || d.sbData > 0);
   await db.update(schema.sites)
-    .set(b.type === "field_found" ? { lastSeenAt: now, lastFieldSeenAt: now } : { lastSeenAt: now })
+    .set(sawField ? { lastSeenAt: now, lastFieldSeenAt: now } : { lastSeenAt: now })
     .where(eq(schema.sites.id, site.id));
 
   // TODO(phase 1): form_submit backups become leads after a delay if no webhook lead
