@@ -62,11 +62,12 @@ describe("t.js", () => {
       <iframe id="ghl" src="https://api.leadconnectorhq.com/widget/form/AbC123"></iframe>
       <iframe id="wl" src="https://link.agency.example/widget/survey/Xyz9?x=1"></iframe>
       <iframe id="jf" src="https://form.jotform.com/260186587514060"></iframe>
+      <iframe id="bk" src="https://api.leadconnectorhq.com/widget/booking/n9FN8Old"></iframe>
       <iframe id="yt" src="https://www.youtube.com/embed/abc"></iframe>`;
     runSnippet("/contact?utm_source=google&utm_medium=cpc&gclid=G9", "https://www.google.com/");
     const u = (id: string) => new URL((document.getElementById(id) as HTMLIFrameElement).src);
     const vid = JSON.parse(localStorage.getItem("_sbm")!).vid;
-    for (const id of ["ghl", "wl", "jf"]) {
+    for (const id of ["ghl", "wl", "jf", "bk"]) {
       expect(u(id).searchParams.get("sb_vid")).toBe(vid);
       expect(u(id).searchParams.get("utm_source")).toBe("google");
       expect(u(id).searchParams.get("gclid")).toBe("G9");

@@ -77,7 +77,14 @@ export function parseGoHighLevel(body: Obj): GhlParsed {
   if (!attribution && str(body.gclid)) attribution = attributionFromFields({ gclid: str(body.gclid) });
 
   const custom = isObj(body.customData) ? body.customData : {};
-  const formName = str(custom.form) || str(custom.form_name) || str(last?.formName) || str(first?.formName) || undefined;
+  // A calendar booking ("Customer Booked Appointment" trigger) carries a calendar object instead of a form.
+  const cal = isObj(body.calendar) ? body.calendar : null;
+  if (cal) {
+    put("appointment", [str(cal.startTime), str(cal.selectedTimezone)].filter(Boolean).join(" "));
+    if (str(cal.notes)) put("message", cal.notes);
+  }
+  const bookingName = cal ? `Booking: ${str(cal.calendarName) || str(cal.title) || "calendar"}` : "";
+  const formName = str(custom.form) || str(custom.form_name) || str(last?.formName) || str(first?.formName) || bookingName || undefined;
   const pageUrl = str(custom.page_url) || str(last?.url) || str(first?.url) || undefined;
   return { fields, formName, pageUrl, attribution };
 }

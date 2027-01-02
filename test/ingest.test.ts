@@ -209,6 +209,13 @@ describe("GoHighLevel webhook", () => {
     expect(parseGoHighLevel(ghl({ customData: { sb_vid: VID, form: "Free Quote" } }))).toMatchObject({ fields: { sb_vid: VID }, formName: "Free Quote" });
   });
 
+  it("labels a calendar booking by its calendar", async () => {
+    const { parseGoHighLevel } = await import("@/lib/gohighlevel");
+    const out = parseGoHighLevel(ghl({ calendar: { calendarName: "Book a call with Mike", startTime: "2027-01-05T15:00:00", selectedTimezone: "America/Chicago", notes: "Talk about SEO" } }));
+    expect(out.formName).toBe("Booking: Book a call with Mike");
+    expect(out.fields).toMatchObject({ appointment: "2027-01-05T15:00:00 America/Chicago" });
+  });
+
   it("does not mistake other JSON posts for GoHighLevel", async () => {
     const { isGoHighLevel } = await import("@/lib/gohighlevel");
     expect(isGoHighLevel({ name: "A", email: "a@b.co", sb_data: "{}" })).toBe(false);

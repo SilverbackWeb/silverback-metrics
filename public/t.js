@@ -151,10 +151,10 @@
 
   // Jotform and GoHighLevel embeds are iframes we can't reach into, so pass the attribution in the iframe URL instead.
   // Both prefill hidden fields whose unique name / query key matches (utm_source, gclid, landing_page, referrer, sb_vid).
-  // GoHighLevel forms live at /widget/form/ID (or /widget/survey/ID) on link.msgsndr.com, api.leadconnectorhq.com
+  // GoHighLevel forms live at /widget/form/ID (or /widget/survey/ID, or /widget/booking/ID for a calendar) on link.msgsndr.com, api.leadconnectorhq.com
   // or the agency's own white-label domain.
   function fillIframeForms() {
-    var frames = document.querySelectorAll('iframe[src*="jotform"], iframe[src*="/widget/form/"], iframe[src*="/widget/survey/"]');
+    var frames = document.querySelectorAll('iframe[src*="jotform"], iframe[src*="/widget/form/"], iframe[src*="/widget/survey/"], iframe[src*="/widget/booking/"]');
     var src = state.lt || state.ft || {};
     var n = { jotform: 0, ghl: 0 };
     for (var i = 0; i < frames.length; i++) {
@@ -162,7 +162,7 @@
       var u;
       try { u = new URL(f.src); } catch (e) { continue; }
       if (/(^|\.)jotform\.(com|co|eu|us)$/.test(u.hostname)) n.jotform++;
-      else if (/\/widget\/(form|survey)\/[^/]+/.test(u.pathname)) n.ghl++;
+      else if (/\/widget\/(form|survey|booking)\/[^/]+/.test(u.pathname)) n.ghl++;
       else continue;
       if (u.searchParams.get("sb_vid") === state.vid) continue; // already done
       // The form's embed script can set the iframe URL again after we do; re-apply a few times, never loop.
