@@ -13,9 +13,14 @@ export function resolveMonth(param: string | undefined, tz: string) {
 /** A month's leads, with old-tracker leads that have no source shown as "unattributed" (see displayChannel). */
 export async function leadsInMonth(clientId: string, ym: string, tz: string) {
   const { start, end } = monthRange(ym, tz);
+  return leadsBetween(clientId, start, end);
+}
+
+/** Leads created in [start, end), newest first, shown as in leadsInMonth. */
+export async function leadsBetween(clientId: string, start: Date, end: Date) {
   const rows = await db.select().from(schema.leads)
     .where(and(eq(schema.leads.clientId, clientId), gte(schema.leads.createdAt, start), lt(schema.leads.createdAt, end)))
-    .orderBy(desc(schema.leads.createdAt));
+    .orderBy(desc(schema.leads.createdAt), desc(schema.leads.id));
   return rows.map(withDisplayChannel);
 }
 
@@ -35,6 +40,14 @@ export async function loadLead(clientId: string, leadId: string) {
  */
 export async function channelCostsInMonth(clientId: string, ym: string, tz: string, includeMonthly = false) {
   const { start, end } = monthRange(ym, tz);
+  return channelCostsBetween(clientId, start, end, tz, includeMonthly);
+}
+
+/**
+ * channelCostsInMonth for any span. A monthly cost counts in full for each whole month in the span and
+ * by share of days for a part of a month.
+ */
+export async function channelCostsBetween(clientId: string, start: Date, end: Date, tz: string, includeMonthly = false) {
   const day = (d: Date) => d.toISOString().slice(0, 10);
   const [spend, manual] = await Promise.all([
     db.select({
@@ -45,17 +58,30 @@ export async function channelCostsInMonth(clientId: string, ym: string, tz: stri
       .groupBy(sql`1`),
     includeMonthly ? db.select().from(schema.channelCosts).where(eq(schema.channelCosts.clientId, clientId)) : Promise.resolve([]),
   ]);
-  const cost = costsForMonth(manual, ym);
+  const recurring = new Map<string, number>();
+  if (manual.length) {
+    for (let ym = currentMonth(tz, start); ; ym = shiftMonth(ym, 1)) {
+      const r = monthRange(ym, tz);
+      if (r.start >= end) break;
+      const share = (Math.min(r.end.getTime(), end.getTime()) - Math.max(r.start.getTime(), start.getTime())) / (r.end.getTime() - r.start.getTime());
+      for (const [ch, c] of costsForMonth(manual, ym)) recurring.set(ch, (recurring.get(ch) ?? 0) + Math.round(c * share));
+    }
+  }
+  const cost = new Map(recurring);
   for (const r of spend) {
     const ch = r.lsa ? "local_services" : "google_ads";
     cost.set(ch, (cost.get(ch) ?? 0) + Math.round((r.micros ?? 0) / 1e4));
   }
-  return { cost, hasAdSpend: spend.length > 0, recurring: costsForMonth(manual, ym) };
+  return { cost, hasAdSpend: spend.length > 0, recurring };
 }
 
 /** GA4 visits in a month by default channel group, biggest first (empty if GA4 isn't connected). */
 export async function visitsInMonth(clientId: string, ym: string, tz: string) {
   const { start, end } = monthRange(ym, tz);
+  return visitsBetween(clientId, start, end);
+}
+
+export async function visitsBetween(clientId: string, start: Date, end: Date) {
   const day = (d: Date) => d.toISOString().slice(0, 10);
   return db.select({
     channelGroup: schema.ga4Daily.channelGroup,
@@ -69,19 +95,27 @@ export async function visitsInMonth(clientId: string, ym: string, tz: string) {
 }
 
 /**
- * Search Console by month for the last `months` months: clicks, impressions, and average position
- * weighted by impressions (how Search Console itself averages position over a date range).
+ * Search Console by month for the last `months` months: clicks, impressions, average position (weighted by
+ * impressions, as Search Console averages it; kept for the team's agent, not shown to clients), and how many
+ * different searches the site showed up for and was on page 1 for (null until that month is counted).
  */
 export async function searchByMonth(clientId: string, months = 13) {
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - (months - 1));
-  return db.select({
-    month: sql<string>`to_char(${schema.gscDaily.day}, 'YYYY-MM')`,
-    clicks: sql<number>`sum(${schema.gscDaily.clicks})::int`,
-    impressions: sql<number>`sum(${schema.gscDaily.impressions})::int`,
-    position: sql<number | null>`(sum(${schema.gscDaily.avgPosition} * ${schema.gscDaily.impressions}) / nullif(sum(case when ${schema.gscDaily.avgPosition} is not null then ${schema.gscDaily.impressions} end), 0))::float8`,
-    days: sql<number>`count(*)::int`,
-  }).from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, clientId), gte(schema.gscDaily.day, since.toISOString().slice(0, 10))))
-    .groupBy(sql`1`).orderBy(sql`1`);
+  const [daily, monthly] = await Promise.all([
+    db.select({
+      month: sql<string>`to_char(${schema.gscDaily.day}, 'YYYY-MM')`,
+      clicks: sql<number>`sum(${schema.gscDaily.clicks})::int`,
+      impressions: sql<number>`sum(${schema.gscDaily.impressions})::int`,
+      position: sql<number | null>`(sum(${schema.gscDaily.avgPosition} * ${schema.gscDaily.impressions}) / nullif(sum(case when ${schema.gscDaily.avgPosition} is not null then ${schema.gscDaily.impressions} end), 0))::float8`,
+      days: sql<number>`count(*)::int`,
+    }).from(schema.gscDaily).where(and(eq(schema.gscDaily.clientId, clientId), gte(schema.gscDaily.day, since.toISOString().slice(0, 10))))
+      .groupBy(sql`1`).orderBy(sql`1`),
+    db.select().from(schema.gscMonthly).where(and(eq(schema.gscMonthly.clientId, clientId), gte(schema.gscMonthly.month, since.toISOString().slice(0, 7)))),
+  ]);
+  return daily.map((d) => {
+    const m = monthly.find((x) => x.month === d.month);
+    return { ...d, searches: m?.searches ?? null, page1: m?.page1 ?? null, top3: m?.top3 ?? null };
+  });
 }
 
 /**
@@ -91,6 +125,10 @@ export async function searchByMonth(clientId: string, months = 13) {
  */
 export async function phoneClicksInMonth(clientId: string, ym: string, tz: string) {
   const { start, end } = monthRange(ym, tz);
+  return phoneClicksBetween(clientId, start, end, tz);
+}
+
+export async function phoneClicksBetween(clientId: string, start: Date, end: Date, tz: string) {
   const rows = await db.execute<{ channel: string | null; clicks: number }>(sql`
     select t.channel, count(distinct (e.visitor_id::text || ':' || (e.ts at time zone ${tz})::date::text))::int as clicks
     from ${schema.events} e

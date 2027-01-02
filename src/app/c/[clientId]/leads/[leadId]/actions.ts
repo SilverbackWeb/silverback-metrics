@@ -7,6 +7,7 @@ import { requireClient } from "@/lib/access";
 import { money } from "@/lib/reports";
 import { parseDollars } from "@/lib/util";
 import { loadLead } from "@/lib/queries";
+import { listQuery } from "@/lib/lead-list";
 
 const STATUS_LIST = ["new", "qualified", "won", "lost", "spam"] as const;
 type Status = (typeof STATUS_LIST)[number];
@@ -38,6 +39,8 @@ export async function updateLead(clientId: string, leadId: string, form: FormDat
     await db.insert(schema.leadEdits).values(edits.map((e) => ({ ...e, leadId: lead.id, userId: user.id, userName: user.name ?? user.email })));
   }
   revalidatePath(`/c/${clientId}`, "layout");
-  redirect(`/c/${clientId}/leads/${leadId}`);
+  // Back to this lead in the same list (dates + filters), so Previous / Next keep walking it.
+  const q = listQuery(Object.fromEntries(new URLSearchParams(String(form.get("keep") ?? ""))));
+  redirect(`/c/${clientId}/leads/${leadId}${q ? `?${q}` : ""}`);
 }
 

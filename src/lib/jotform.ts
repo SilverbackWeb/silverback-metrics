@@ -36,8 +36,12 @@ export function flattenJotform(raw: Record<string, unknown>): Record<string, str
     const val = Array.isArray(v) ? v.join(", ") : String(v);
     // Long-text answers ("typeA", "typeA7", ...) have no readable unique name; treat them as the message.
     if (/^typeA\d*$/i.test(key) || /^(input|textarea)\d*$/i.test(key)) { messages.push(val); continue; }
-    out[key] = val;
+    // Two fields can share a unique name once the "q<N>_" is dropped (e.g. street and ZIP both "address"): keep both.
+    out[key] = out[key] ? `${out[key]}, ${val}` : val;
   }
+  // A name asked with a plain short-text field ("Type a question") arrives as the first typeA answer.
+  const nameLike = (v: string) => v.length <= 60 && !/[\d@\n]/.test(v) && v.trim().split(/\s+/).length <= 5;
+  if (!out.first_name && !out.last_name && !out.name && messages.length >= 2 && nameLike(messages[0])) out.name = messages.shift()!;
   if (messages.length && !out.message) out.message = messages.join("\n\n");
   return out;
 }

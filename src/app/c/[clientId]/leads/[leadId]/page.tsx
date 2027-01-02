@@ -7,15 +7,24 @@ import type { Touch } from "@/lib/attribution";
 import { journeySteps } from "@/lib/journey";
 import { money } from "@/lib/reports";
 import { updateLead } from "./actions";
-import { loadLead } from "@/lib/queries";
+import { leadsBetween, loadLead } from "@/lib/queries";
 import { STATUSES } from "./statuses";
 import { ClientShell } from "@/components/ClientShell";
+import { periodQuery, resolvePeriod } from "@/lib/period";
+import { filterLeads, listFilters, listQuery, neighbours } from "@/lib/lead-list";
 import { ChannelTag, chColor } from "@/components/ui";
 
-export default async function LeadPage({ params }: { params: Promise<{ clientId: string; leadId: string }> }) {
+export default async function LeadPage({ params, searchParams }: { params: Promise<{ clientId: string; leadId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { clientId, leadId } = await params;
+  const sp = await searchParams;
+  const keep = periodQuery(sp);
+  const listQ = listQuery(sp); // the Leads list this lead was opened from: dates + filters
   const { client, user, can } = await requireClient(clientId);
   const lead = await loadLead(client.id, leadId);
+  const period = resolvePeriod({ m: typeof sp.m === "string" ? sp.m : undefined, r: typeof sp.r === "string" ? sp.r : undefined }, client.timezone);
+  const nav = neighbours(filterLeads(await leadsBetween(client.id, period.start, period.end), listFilters(sp)), lead);
+  const leadHref = (id: string) => `/c/${client.id}/leads/${id}${listQ ? `?${listQ}` : ""}`;
+  const who = (l: { name: string | null; email: string | null; phone: string | null }) => l.name || l.email || l.phone || "Unknown";
   const edits = await db.select().from(schema.leadEdits).where(eq(schema.leadEdits.leadId, lead.id)).orderBy(desc(schema.leadEdits.createdAt)).limit(20);
   const when = new Intl.DateTimeFormat("en-US", { timeZone: client.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const steps = journeySteps(lead.firstTouch as Touch | null, lead.lastTouch as Touch | null, lead);
@@ -24,9 +33,17 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
   const fieldName: Record<string, string> = { status: "status", value: "lead value", sale: "sale amount" };
 
   return (
-    <ClientShell client={client} active="leads" isAgency={user.isAgency}>
+    <ClientShell client={client} active="leads" isAgency={user.isAgency} keep={keep}>
+      <div className="leadnav">
+        <p className="vsub" style={{ margin: 0 }}><Link href={`/c/${client.id}/leads${listQ ? `?${listQ}` : ""}`}>← All leads</Link></p>
+        <nav className="pager" aria-label="Other leads in this list">
+          {nav.prev ? <Link className="btn ghost" href={leadHref(nav.prev.id)} title={`Newer: ${who(nav.prev)}`} rel="prev">‹ Previous</Link> : <span className="btn ghost off" aria-disabled="true">‹ Previous</span>}
+          {nav.position ? <span className="pos">{nav.position} of {nav.total}</span> : null}
+          {nav.next ? <Link className="btn ghost" href={leadHref(nav.next.id)} title={`Older: ${who(nav.next)}`} rel="next">Next ›</Link> : <span className="btn ghost off" aria-disabled="true">Next ›</span>}
+        </nav>
+      </div>
       <div className="vhead">
-        <div><p className="vsub" style={{ margin: 0 }}><Link href={`/c/${client.id}/leads`}>← All leads</Link></p>
+        <div>
           <h1 className="vt">{lead.name || lead.email || lead.phone || "Unknown lead"}</h1>
           <p className="vsub">{lead.type === "call" ? "Phone call" : "Form lead"} · {when.format(lead.createdAt)} · <ChannelTag channel={lead.channel} /></p></div>
         <span className={`st ${lead.status}`}>{lead.status}</span>
@@ -39,7 +56,7 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
               <li key={i}><i className="dot" style={{ background: s.channel === "lead" ? "var(--accent-fill)" : chColor(s.channel) }} />
                 <div><b>{s.title}</b><span>{[s.at ? when.format(s.at) : null, s.detail].filter(Boolean).join(" · ")}</span></div></li>
             ))}</ol>
-            {!lead.firstTouch && !lead.lastTouch && lead.type !== "call" && <p className="vsub" style={{ margin: 0 }}>No tracking data came with this lead. Check that the form has the hidden sb_data field.</p>}
+            {!lead.firstTouch && !lead.lastTouch && lead.type !== "call" && <p className="vsub" style={{ margin: 0 }}>No tracking data came with this lead. This is usually a spam bot that filled in the form without loading the page's scripts. If real customers show this too, check that the form has the hidden sb_data field.</p>}
             {(lead.adsCampaignName || lead.adsKeyword) && <dl className="kv">{lead.adsCampaignName && <><dt>Campaign</dt><dd>{lead.adsCampaignName}</dd></>}{lead.adsKeyword && <><dt>Keyword</dt><dd>{lead.adsKeyword}</dd></>}</dl>}
           </section>
           <section className="panel">
@@ -62,10 +79,10 @@ export default async function LeadPage({ params }: { params: Promise<{ clientId:
           <p className="sect">Lead outcome</p>
           {can.editLeads ? (
             <div className="edit">
-              <form action={action} className="seg" aria-label="Lead status">
+              <form action={action} className="seg" aria-label="Lead status">{listQ && <input type="hidden" name="keep" value={listQ} />}
                 {STATUSES.map((s) => <SubmitButton key={s} name="status" value={s} aria-pressed={lead.status === s} type="submit">{s[0].toUpperCase() + s.slice(1)}</SubmitButton>)}
               </form>
-              <form action={action} className="money">
+              <form action={action} className="money">{listQ && <input type="hidden" name="keep" value={listQ} />}
                 <label htmlFor="value">Lead value ($)<input id="value" name="value" inputMode="decimal" defaultValue={lead.valueCents != null ? lead.valueCents / 100 : ""} /></label>
                 <label htmlFor="sale">Sale amount ($)<input id="sale" name="sale" inputMode="decimal" placeholder="if won" defaultValue={lead.saleCents != null ? lead.saleCents / 100 : ""} /></label>
                 <SubmitButton className="btn" type="submit">Save</SubmitButton>

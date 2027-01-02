@@ -141,27 +141,29 @@
       var els = document.querySelectorAll('input[type="hidden"][name="form_fields[' + p + ']"], input[type="hidden"][name="' + p + '"]');
       for (var k = 0; k < els.length; k++) if (!els[k].value) els[k].value = src[p];
     }
-    filled += fillIframeForms();
-    if (filled && !reportedField) { reportedField = true; send("field_found", { count: filled }); }
+    var sbData = filled;
+    var frames = fillIframeForms();
+    filled += frames.jotform + frames.ghl;
+    // sbData = Elementor/other sb_data fields; jotform / ghl = Jotform and GoHighLevel embeds (we can't see inside
+    // them, so the Setup tab confirms their sb_vid field from the leads that arrive instead).
+    if (filled && !reportedField) { reportedField = true; send("field_found", { count: filled, sbData: sbData, jotform: frames.jotform, ghl: frames.ghl }); }
   }
 
   // Jotform and GoHighLevel embeds are iframes we can't reach into, so pass the attribution in the iframe URL instead.
   // Both prefill hidden fields whose unique name / query key matches (utm_source, gclid, landing_page, referrer, sb_vid).
   // GoHighLevel forms live at /widget/form/ID (or /widget/survey/ID) on link.msgsndr.com, api.leadconnectorhq.com
   // or the agency's own white-label domain.
-  function isFormFrame(u) {
-    return /(^|\.)jotform\.(com|co|eu|us)$/.test(u.hostname) || /\/widget\/(form|survey)\/[^/]+/.test(u.pathname);
-  }
   function fillIframeForms() {
     var frames = document.querySelectorAll('iframe[src*="jotform"], iframe[src*="/widget/form/"], iframe[src*="/widget/survey/"]');
     var src = state.lt || state.ft || {};
-    var n = 0;
+    var n = { jotform: 0, ghl: 0 };
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i];
       var u;
       try { u = new URL(f.src); } catch (e) { continue; }
-      if (!isFormFrame(u)) continue;
-      n++;
+      if (/(^|\.)jotform\.(com|co|eu|us)$/.test(u.hostname)) n.jotform++;
+      else if (/\/widget\/(form|survey)\/[^/]+/.test(u.pathname)) n.ghl++;
+      else continue;
       if (u.searchParams.get("sb_vid") === state.vid) continue; // already done
       // The form's embed script can set the iframe URL again after we do; re-apply a few times, never loop.
       var tries = +(f.getAttribute("data-sbm-tries") || 0);

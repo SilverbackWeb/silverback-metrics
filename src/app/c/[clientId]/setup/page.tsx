@@ -13,7 +13,7 @@ import { cleanDomain } from "@/lib/util";
 import { parseEmailList } from "@/lib/alerts";
 import { CHANNEL_LABELS, type Channel } from "@/lib/attribution";
 import { ago, verifyChecks } from "@/lib/verify";
-import { IMPORT_SOURCE, parseCsv, sheetRowsToLeads } from "@/lib/sheet-import";
+import { IMPORT_SOURCE, formNameFromFile, parseCsv, sheetRowsToLeads } from "@/lib/sheet-import";
 import { CHANNEL_ORDER, costsForMonth, currentMonth, money, monthLabel } from "@/lib/reports";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { AI_CHECK_EVERY_DAYS, MAX_AI_COMPETITORS, MAX_AI_PROMPTS, parseCompetitors, parsePrompts, runAiCheck, suggestPrompts } from "@/lib/ai-visibility";
@@ -109,9 +109,17 @@ async function importSheet(clientId: string, form: FormData) {
   if (!user.isAgency) notFound();
   const file = form.get("file");
   const text = file && typeof file === "object" && "text" in file ? await file.text() : "";
-  const { leads, skipped, missing } = sheetRowsToLeads(parseCsv(text), client.timezone);
+  const fileName = file && typeof file === "object" && "name" in file ? String(file.name) : undefined;
+  const { leads: parsed, skipped, missing } = sheetRowsToLeads(parseCsv(text), client.timezone, formNameFromFile(fileName));
   if (missing.length) redirect(`/c/${clientId}/setup?i=bad#import`);
   const [site] = await db.select({ id: schema.sites.id }).from(schema.sites).where(eq(schema.sites.clientId, client.id)).limit(1);
+  // Leads that already came in live (webhook, snippet) aren't in the file under the same ID: skip a row when the
+  // client already has a non-imported lead with the same email or phone within a day and a half of it.
+  const live = parsed.length ? await db.select({ email: schema.leads.email, phone: schema.leads.phone, createdAt: schema.leads.createdAt })
+    .from(schema.leads).where(and(eq(schema.leads.clientId, client.id), sql`${schema.leads.source} <> ${IMPORT_SOURCE}`)) : [];
+  const digits = (p: string | null) => (p ?? "").replace(/\D/g, "").slice(-10);
+  const leads = parsed.filter((l) => !live.some((x) => Math.abs(x.createdAt.getTime() - l.createdAt.getTime()) < 36 * 3600e3
+    && ((l.email && x.email?.toLowerCase() === l.email.toLowerCase()) || (digits(l.phone).length === 10 && digits(x.phone) === digits(l.phone)))));
   let added = 0;
   for (let k = 0; k < leads.length; k += 50) {
     const rows = leads.slice(k, k + 50).map((l) => ({
@@ -121,7 +129,7 @@ async function importSheet(clientId: string, form: FormData) {
     const done = await db.insert(schema.leads).values(rows).onConflictDoNothing().returning({ id: schema.leads.id });
     added += done.length;
   }
-  redirect(`/c/${clientId}/setup?i=${added}-${leads.length - added}-${skipped}#import`);
+  redirect(`/c/${clientId}/setup?i=${added}-${parsed.length - added}-${skipped}#import`);
 }
 
 async function saveCost(clientId: string, form: FormData) {
@@ -248,6 +256,23 @@ export default async function Setup({ params, searchParams }: { params: Promise<
       : Promise.resolve([{ at: null }]),
     db.select({ day: sql<string | null>`max(${schema.ga4Daily.day})::text` }).from(schema.ga4Daily).where(eq(schema.ga4Daily.clientId, client.id)),
   ]);
+  // Iframe forms per site (Jotform, GoHighLevel): when the snippet last saw one, and the last entry that carried sb_vid.
+  const jotformBySite = new Map(await Promise.all(sites.map(async (st) => {
+    const [[embed], [vidLead]] = await Promise.all([
+      db.select({
+        at: sql<Date | null>`max(${schema.events.ts})`,
+        jf: sql<boolean>`coalesce(bool_or(coalesce((${schema.events.data}->>'jotform')::int, 0) > 0), false)`,
+        ghl: sql<boolean>`coalesce(bool_or(coalesce((${schema.events.data}->>'ghl')::int, 0) > 0), false)`,
+      }).from(schema.events)
+        .where(and(eq(schema.events.siteId, st.id), eq(schema.events.type, "field_found"),
+          sql`coalesce((${schema.events.data}->>'jotform')::int, 0) + coalesce((${schema.events.data}->>'ghl')::int, 0) > 0`)),
+      db.select({ at: sql<Date | null>`max(${schema.leads.createdAt})` }).from(schema.leads)
+        .where(and(eq(schema.leads.siteId, st.id), sql`jsonb_typeof(${schema.leads.raw}->'fields') = 'array' and exists (select 1 from jsonb_array_elements(${schema.leads.raw}->'fields') f where f->>'id' ~* '^sb_?vid$' and coalesce(f->>'value', '') <> '')`)),
+    ]);
+    const d = (x: Date | string | null | undefined) => (x ? new Date(x) : null);
+    const label = embed?.ghl && !embed?.jf ? "GoHighLevel" : embed?.ghl ? "Jotform or GoHighLevel" : "Jotform";
+    return [st.id, { lastEmbedSeenAt: d(embed?.at), lastVidLeadAt: d(vidLead?.at), label }] as const;
+  })));
   const adsCfg = (adsInt?.config ?? {}) as { autoTagging?: boolean; finalUrlSuffix?: string | null };
   const clientFacts = {
     now: new Date(),
@@ -275,7 +300,7 @@ export default async function Setup({ params, searchParams }: { params: Promise<
     <ClientShell client={client} active="setup" isAgency>
       <div><h1 className="vt">Setup &amp; verify</h1><p className="vsub">Only the Silverback team sees this tab. Follow docs/ONBOARDING.md, then check that every line here is green.</p></div>
       {sites.map((s) => {
-        const checks = verifyChecks({ ...clientFacts, site: s, gbpLinkExample: `https://${cleanDomain(s.domain)}/?utm_source=google&utm_medium=organic&utm_campaign=gbp` });
+        const checks = verifyChecks({ ...clientFacts, site: s, jotform: jotformBySite.get(s.id) ?? null, gbpLinkExample: `https://${cleanDomain(s.domain)}/?utm_source=google&utm_medium=organic&utm_campaign=gbp` });
         const hook = `${base}/api/ingest/elementor/${s.siteKey}?token=${s.ingestToken}`;
         const callHook = `${base}/api/ingest/callrail/${s.siteKey}?token=${s.ingestToken}`;
         const formHook = `${base}/api/ingest/form/${s.siteKey}?token=${s.ingestToken}`;
@@ -289,18 +314,31 @@ export default async function Setup({ params, searchParams }: { params: Promise<
             <section className="panel"><div className="ph"><h2>Install</h2></div>
               <p style={{ margin: 0, fontSize: 13.5 }}>1. Paste in the site header (Elementor → Custom Code, Code Snippets, or a Tag Manager Custom HTML tag). This loader form keeps working when SiteGround Optimizer or another plugin combines scripts:</p>
               <pre className="snip">{loaderSnippet(base, s.siteKey)}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>2. On every Elementor form, add a <b>Hidden</b> field with ID <b>sb_data</b>.</p>
-              <p style={{ margin: 0, fontSize: 13.5 }}>3. Add a <b>Webhook</b> action with this URL and turn on <b>Advanced Data</b>:</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}><b>2. Jotform</b> (most clients). The Jotform has to be embedded on a page of this site (iframe or Jotform&apos;s embed code), not linked out to jotform.com, so the snippet can pass the visitor&apos;s source into it.</p>
+              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 4 }}>
+                <li>In the Jotform builder click <b>Add Form Element</b> and add a <b>Short Text</b> field. Label it <b>sb_vid</b>.</li>
+                <li>Open the field&apos;s properties (gear icon) and go to the <b>Advanced</b> tab. Under <b>Field Details</b>, type <b>sb_vid</b> in the <b>Unique Name</b> box (the one with the curly brackets, no # and no spaces). Leave the locked <b>Field IDs</b> box (#input_...) alone.</li>
+                <li>Still on the <b>Advanced</b> tab, turn on <b>Hide Field</b> so visitors don&apos;t see it.</li>
+                <li>Optional backup: add hidden fields the same way with unique names <b>utm_source</b>, <b>utm_medium</b>, <b>utm_campaign</b>, <b>gclid</b>, <b>landing_page</b> and <b>referrer</b>. They&apos;re read too, so the source survives even if the visitor ID is missing.</li>
+                <li>Go to <b>Settings → Integrations</b>, search <b>WebHooks</b>, paste this URL and click <b>Complete Integration</b>:</li>
+              </ul>
+              <pre className="snip">{formHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>Then open the page with <b>?utm_source=test</b> on the URL and submit a test entry. It should show up under Leads with source &quot;test&quot;.</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}><b>2b. GoHighLevel forms.</b> The form has to be embedded on a page of this site (GoHighLevel&apos;s embed code or iframe), so the snippet can pass the visitor&apos;s source into it. One workflow covers every form.</p>
+              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 4 }}>
+                <li>In GoHighLevel go to <b>Settings → Custom Fields</b> and add a <b>Single Line</b> contact field named <b>sb_vid</b>. Check its query key is <b>sb_vid</b>.</li>
+                <li>Open each form in the <b>Form Builder</b>, drag the <b>sb_vid</b> field onto it, and tick <b>Hidden</b> in the field&apos;s settings. Save.</li>
+                <li>Go to <b>Automation → Workflows</b> and create a workflow. Trigger: <b>Form Submitted</b> with no filter. Action: <b>Webhook</b>, method POST, with this URL:</li>
+              </ul>
+              <pre className="snip">{formHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>In the workflow&apos;s <b>Settings</b> turn on <b>Allow re-entry</b> so repeat visitors are tracked, then <b>Publish</b>. Open a page with the form with <b>?utm_source=test</b> on the URL and submit a test entry. GoHighLevel&apos;s own UTM and gclid tracking is used as a backup if sb_vid is missing.</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}><b>3. Elementor forms.</b> On every Elementor form, add a <b>Hidden</b> field and set its <b>ID</b> to <b>sb_data</b> (Advanced tab). Then add a <b>Webhook</b> action with this URL and turn on <b>Advanced Data</b>:</p>
               <pre className="snip">{hook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>4. If the client uses CallRail: in CallRail go to <b>Settings → Integrations → Webhooks</b> and paste this as the <b>Post-Call</b> webhook:</p>
               <pre className="snip">{callHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>5. If the site uses a <b>Jotform</b> embed: in Jotform go to <b>Settings → Integrations → WebHooks</b> and add the URL below. For full tracking, add a <b>Hidden</b> field whose unique name is <b>sb_vid</b> (Jotform&apos;s own utm_source, gclid, landing_page and referrer hidden fields are also read).</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}>5. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
               <pre className="snip">{formHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>5b. If the site uses <b>GoHighLevel</b> forms: in GoHighLevel add a contact custom field <b>sb_vid</b> (Single line, query key <b>sb_vid</b>) and add it to every form as a <b>Hidden</b> field. Then make one workflow: trigger <b>Form Submitted</b> (no filter, so it covers every form), action <b>Webhook</b> (POST) with the URL below, and turn on <b>Allow re-entry</b> in the workflow settings so repeat visitors are tracked too. Publish it.</p>
-              <pre className="snip">{formHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>6. Any other form tool (Gravity Forms, WPForms, Zapier...): post the form to this URL, with the <b>sb_data</b> hidden field included. Add <b>&amp;form=Name</b> to label the form:</p>
-              <pre className="snip">{formHook}</pre>
-              <p style={{ margin: 0, fontSize: 13.5 }}>7. If the client runs <b>Google Ads lead forms</b>: in Google Ads go to <b>Assets → Lead form</b>, open the form, then <b>Lead delivery → Webhook integration</b>. Paste this as the <b>Webhook URL</b>:</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}>6. If the client runs <b>Google Ads lead forms</b>: in Google Ads go to <b>Assets → Lead form</b>, open the form, then <b>Lead delivery → Webhook integration</b>. Paste this as the <b>Webhook URL</b>:</p>
               <pre className="snip">{adsLeadHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>and this as the <b>Key</b>, then click <b>Send test data</b>. The test shows up under Leads marked spam (&quot;Google Ads test lead&quot;) and is never emailed to the client:</p>
               <pre className="snip">{s.ingestToken}</pre>
@@ -322,12 +360,12 @@ export default async function Setup({ params, searchParams }: { params: Promise<
 
       <section className="panel" id="import">
         <div className="ph"><h2>Import past leads</h2><span>from the old Google Sheets lead tracker or a Jotform export</span></div>
-        <p style={{ margin: 0, fontSize: 14 }}>In the client&apos;s lead sheet, open the <b>Leads</b> tab and choose File, Download, Comma-separated values (.csv). Upload that file here. Leads keep their original date and tracking (UTMs, landing page, referrer, gclid). Importing the same file again skips leads already brought in, and no lead emails are sent.</p>
+        <p style={{ margin: 0, fontSize: 14 }}>In the client&apos;s lead sheet, open the <b>Leads</b> tab and choose File, Download, Comma-separated values (.csv). Upload that file here. For a Jotform client, open the form&apos;s table in Jotform Tables and download it as CSV. Leads keep their original date and tracking (UTMs, landing page, referrer, gclid). Importing the same file again skips leads already brought in, as well as leads that already arrived live, and no lead emails are sent.</p>
         <form action={importSheet.bind(null, client.id)} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <input type="file" name="file" accept=".csv,text/csv" required />
           <SubmitButton className="btn" type="submit">Import leads</SubmitButton>
         </form>
-        {i === "bad" && <p className="notice">That file doesn&apos;t look like the old tracker&apos;s Leads tab (needs &quot;Lead ID&quot; and &quot;Received At&quot;) or a Jotform export (needs &quot;Submission ID&quot; and &quot;Submission Date&quot;).</p>}
+        {i === "bad" && <p className="notice">That file doesn&apos;t look like the old tracker&apos;s Leads tab (needs &quot;Lead ID&quot; and &quot;Received At&quot;) or a Jotform export (needs &quot;Submission Date&quot;).</p>}
         {i && i !== "bad" && <p className="notice">Imported {imported} lead{imported === 1 ? "" : "s"}.{alreadyHad ? ` ${alreadyHad} were already here and were skipped.` : ""}{unreadable ? ` ${unreadable} rows had no ID or date and were skipped.` : ""}</p>}
       </section>
 

@@ -66,7 +66,7 @@ export function monthLabel(ym: string) {
   return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
-function zonedMidnight(y: number, mo: number, d: number, tz: string) {
+export function zonedMidnight(y: number, mo: number, d: number, tz: string) {
   const guess = Date.UTC(y, mo, d);
   const offset = tzOffsetMs(new Date(guess), tz);
   return new Date(guess - offset - (tzOffsetMs(new Date(guess - offset), tz) - offset));
@@ -121,6 +121,16 @@ export function byWeek(leads: ReportLead[], tz: string, daysInMonth: number) {
     const x = counted.filter((l) => { const d = localDay(l.createdAt, tz); return d >= a && d <= b; });
     const parts = CHANNEL_ORDER.map((ch) => ({ channel: ch, n: x.filter((l) => l.channel === ch).length })).filter((p) => p.n > 0);
     return { from: a, to: b, total: x.length, parts };
+  });
+}
+
+/** Leads per bucket of time ([start, end) instants), stacked by channel. */
+export function byBuckets(leads: ReportLead[], buckets: { label: string; start: Date; end: Date }[]) {
+  const counted = leads.filter(isCounted);
+  return buckets.map((b) => {
+    const x = counted.filter((l) => l.createdAt >= b.start && l.createdAt < b.end);
+    const parts = CHANNEL_ORDER.map((ch) => ({ channel: ch, n: x.filter((l) => l.channel === ch).length })).filter((p) => p.n > 0);
+    return { label: b.label, total: x.length, parts };
   });
 }
 

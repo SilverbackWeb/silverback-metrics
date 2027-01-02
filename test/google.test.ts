@@ -28,6 +28,26 @@ describe("Google helpers", () => {
   });
 });
 
+describe("monthly search counts", () => {
+  it("always recounts the latest two months and backfills a few missing older ones", async () => {
+    const { monthsToCount } = await import("@/lib/google-sync");
+    const end = new Date("2026-12-15T00:00:00Z");
+    const first = monthsToCount(end, new Set());
+    expect(first.map((m) => m.month)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07"]);
+    expect(first[0]).toEqual({ month: "2026-12", start: "2026-12-01", end: "2026-12-15" });
+    expect(first[1]).toEqual({ month: "2026-11", start: "2026-11-01", end: "2026-11-30" });
+    const later = monthsToCount(end, new Set(["2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07"]), 50);
+    expect(later.slice(2).map((m) => m.month)[0]).toBe("2026-06");
+    const oldest = later[later.length - 1];
+    expect(oldest.month).toBe("2025-08"); // ~16 months, the first one partial
+    expect(oldest.start > "2025-08-01").toBe(true);
+  });
+  it("counts searches, page 1 (position 10 or better) and top 3", async () => {
+    const { countSearches } = await import("@/lib/google-sync");
+    expect(countSearches([{ position: 1.2 }, { position: 3.6 }, { position: 10.4 }, { position: 10.6 }, { position: 40 }])).toEqual({ searches: 5, page1: 3, top3: 1 });
+  });
+});
+
 describe("Google sync", () => {
   let clientId = "", agencyId = "";
   beforeAll(async () => {
@@ -78,6 +98,7 @@ describe("Google sync", () => {
       if (url.includes("searchAnalytics")) {
         const dims = JSON.parse(body).dimensions[0];
         if (JSON.parse(body).dimensionFilterGroups) return json({ rows: [{ keys: ["how much does a panel upgrade cost"], clicks: 2, impressions: 90, position: 5.5 }] });
+        if (JSON.parse(body).rowLimit === 25000) return json({ rows: [3.1, 8.0, 10.4, 14.2].map((position, i) => ({ keys: [`search ${i}`], clicks: 1, impressions: 10, position })) });
         if (dims === "date") return json({ rows: [{ keys: ["2026-11-14"], clicks: 20, impressions: 400, position: 8.2 }, { keys: ["2026-11-15"], clicks: 22, impressions: 410, position: 8.0 }] });
         return json({ rows: [{ keys: [dims === "query" ? "electrician kirkwood" : "https://exceptionalelectric.com/"], clicks: 12, impressions: 200, position: 3.1 }] });
       }
@@ -99,6 +120,9 @@ describe("Google sync", () => {
     expect(call.createdAt.toISOString()).toBe("2026-11-17T16:20:00.000Z");
     expect(lsa.find((l) => l.type === "chat")!.status).toBe("spam");
     expect((await db.select().from(schema.gscDaily)).length).toBe(2);
+    const monthly = await db.select().from(schema.gscMonthly);
+    expect(monthly).toHaveLength(10); // latest 2 months on each run, plus 4 older months backfilled per run
+    expect(monthly[0]).toMatchObject({ searches: 4, page1: 3, top3: 1 });
     const top = await db.select().from(schema.gscTop);
     expect(top.map((t) => [t.kind, t.key]).sort()).toEqual([["page", "https://exceptionalelectric.com/"], ["query", "electrician kirkwood"], ["question", "how much does a panel upgrade cost"]]);
     const ai = await db.select().from(schema.ga4AiDaily);

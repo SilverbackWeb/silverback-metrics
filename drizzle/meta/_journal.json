@@ -92,6 +92,13 @@
       "when": 1797010791472,
       "tag": "0012_work_log_items",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797537703661,
+      "tag": "0013_gsc_monthly",
+      "breakpoints": true
     }
   ]
 }

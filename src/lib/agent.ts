@@ -223,7 +223,7 @@ export async function seoReport(args: { client: string }) {
       more: "get_ranked_keywords returns the full list with changes since the previous snapshot.",
     } : null,
     searchConsole: {
-      byMonth: gscMonths.map((m) => ({ month: m.month, clicks: m.clicks, impressions: m.impressions, avgPosition: m.position != null ? Math.round(m.position * 10) / 10 : null, daysOfData: m.days })),
+      byMonth: gscMonths.map((m) => ({ month: m.month, clicks: m.clicks, impressions: m.impressions, avgPosition: m.position != null ? Math.round(m.position * 10) / 10 : null, searchesShownFor: m.searches, searchesOnPage1: m.page1, searchesInTop3: m.top3, daysOfData: m.days })),
       last28Days: {
         topQueries: top.filter((t) => t.kind === "query").sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).slice(0, 25).map((t) => ({ query: t.key, clicks: t.clicks, impressions: t.impressions, position: t.position != null ? Math.round(t.position * 10) / 10 : null })),
         topPages: top.filter((t) => t.kind === "page").sort((a, b) => b.clicks - a.clicks).slice(0, 15).map((t) => ({ page: t.key, clicks: t.clicks, impressions: t.impressions, position: t.position != null ? Math.round(t.position * 10) / 10 : null })),
