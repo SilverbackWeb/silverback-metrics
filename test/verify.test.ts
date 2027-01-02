@@ -41,6 +41,10 @@ describe("verify checks", () => {
     expect(status({ ...base, site: noField, jotform: { lastEmbedSeenAt: hoursAgo(1), lastVidLeadAt: hoursAgo(2) } })[title]).toBe("good");
     expect(status({ ...base, site: noField, jotform: null })[title]).toBe("bad");
   });
+  it("names GoHighLevel when that's the iframe form on the site", () => {
+    const c = verifyChecks({ ...base, site: { lastSeenAt: hoursAgo(1), lastFieldSeenAt: null }, jotform: { lastEmbedSeenAt: hoursAgo(1), lastVidLeadAt: null, label: "GoHighLevel" } });
+    expect(c.find((x) => x.title === "Tracking field found on a form")?.detail).toMatch(/^GoHighLevel embed found.*step 2b/);
+  });
   it("credits a ?utm_source=test lead and skips Ads lines when Ads isn't used", () => {
     const c = verifyChecks({ ...base, lastTestLeadAt: hoursAgo(1), ads: null });
     expect(c.find((x) => x.title === "Test lead arrived with its source")?.status).toBe("good");

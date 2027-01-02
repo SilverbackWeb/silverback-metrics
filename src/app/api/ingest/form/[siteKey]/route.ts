@@ -2,7 +2,8 @@
  * Generic form webhook, for any form tool that isn't Elementor (Gravity Forms, WPForms, Contact Form 7 add-ons,
  * Zapier, Make, a custom site...).
  * URL: /api/ingest/form/SITE_KEY?token=INGEST_TOKEN[&form=Form+name]
- * Body: JSON (flat or nested), a normal form post, or multipart (Jotform webhooks are recognized by "rawRequest"). Field names are matched loosely:
+ * Body: JSON (flat or nested), a normal form post, or multipart (Jotform webhooks are recognized by "rawRequest",
+ * GoHighLevel workflow webhooks by their contact_id / attribution objects). Field names are matched loosely:
  * "name"/"first_name"/"last_name", "email", "phone", "message". For attribution, include the
  * snippet's hidden field value as "sb_data" (any field whose value is the snippet's data also works).
  */
@@ -11,6 +12,7 @@ import { siteByKeyAndToken } from "@/lib/touches";
 import { respondWithin, withRetry } from "@/lib/background";
 import { appBaseUrl, attributionForVisitor, attributionFromBeacon, saveFormLead } from "@/lib/form-lead";
 import { attributionFromFields, flattenJotform } from "@/lib/jotform";
+import { isGoHighLevel, parseGoHighLevel, type GhlParsed } from "@/lib/gohighlevel";
 
 async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> }) {
   const { siteKey } = await ctx.params;
@@ -50,12 +52,15 @@ async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> 
   // Elementor parser's simple mode, which finds name, email, phone, message and sb_data by label.
   let flat: Record<string, string> = {};
   const add = (k: string, v: string) => { if (!(k in flat) && !/^(token|form)$/i.test(k)) flat[k] = v; };
+  let ghl: GhlParsed | null = null;
   if (jotform) flat = flattenJotform(jotform.raw);
+  else if (!(input instanceof URLSearchParams) && isGoHighLevel(input)) { ghl = parseGoHighLevel(input); flat = ghl.fields; }
   else if (input instanceof URLSearchParams) input.forEach((v, k) => add(k.replace(/^.*\[([^\]]+)\]$/, "$1"), v));
   else flattenLeaves(input, add);
   const body = parseElementor(flat);
-  body.formName = url.searchParams.get("form") || jotform?.title || flat.form_name || flat.formName || undefined;
-  body.pageUrl = Object.entries(flat).find(([k]) => /^(page_?url|url|source_url|landing_page)$/i.test(k))?.[1]
+  body.formName = url.searchParams.get("form") || jotform?.title || ghl?.formName || flat.form_name || flat.formName
+    || (ghl ? ghlFormLabel(ghl.pageUrl) : undefined) || undefined;
+  body.pageUrl = ghl?.pageUrl ?? Object.entries(flat).find(([k]) => /^(page_?url|url|source_url|landing_page)$/i.test(k))?.[1]
     ?? Object.entries(flat).find(([k]) => /^(referer|referrer)$/i.test(k))?.[1];
 
   // Attribution when the form couldn't carry sb_data: the visitor ID the snippet passed in ("sb_vid"),
@@ -65,10 +70,17 @@ async function handle(req: Request, ctx: { params: Promise<{ siteKey: string }> 
     if (vid) body.attribution = await withRetry(() => attributionForVisitor(site.id, vid)).catch(() => null);
   }
   if (!body.attribution) body.attribution = await withRetry(() => attributionFromBeacon(site.id, body)).catch(() => null);
-  if (!body.attribution) body.attribution = attributionFromFields(flat);
+  if (!body.attribution) body.attribution = ghl?.attribution ?? attributionFromFields(flat);
 
   const lead = await saveFormLead(site, body, "webhook", appBaseUrl(req));
   return Response.json({ ok: true, id: lead.id });
+}
+
+/** GHL doesn't send the form's name; label it by the page it was on, e.g. "GoHighLevel form (/contact)". */
+function ghlFormLabel(pageUrl?: string) {
+  let path = "";
+  try { path = pageUrl ? (new URL(pageUrl).pathname.replace(/\/$/, "") || "/") : ""; } catch { /* none */ }
+  return path ? `GoHighLevel form (${path})` : "GoHighLevel form";
 }
 
 function flattenLeaves(obj: unknown, add: (k: string, v: string) => void, key = "") {

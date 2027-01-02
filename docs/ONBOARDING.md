@@ -37,7 +37,12 @@ You'll need: the client's WordPress login, access to their Google Business Profi
   - [ ] Add a field, type **Hidden**. On its **Advanced** tab, set **ID** to `sb_data`.
   - [ ] **Actions After Submit → add Webhook.** Paste the Elementor webhook URL. Turn on **Advanced Data**.
   - [ ] Keep the **Email** action so the client still gets the normal notification.
-- [ ] GoHighLevel and mHelpDesk iframe forms: see the notes for those clients (Hardy Engineers, Lift Rite).
+- [ ] **GoHighLevel forms.** The form must be embedded on a page of the site (GHL embed code or iframe).
+  - [ ] Settings → Custom Fields: add a Single Line contact field `sb_vid` (query key `sb_vid`).
+  - [ ] Form Builder: add `sb_vid` to every form and tick **Hidden**.
+  - [ ] Automation → Workflows: trigger **Form Submitted** (no filter), action **Webhook** (POST) to the form webhook URL from the Setup tab. Settings → **Allow re-entry** on. Publish.
+  - [ ] The snippet passes the visitor ID and UTMs into every GHL form iframe; GHL's own attribution is the fallback.
+- [ ] mHelpDesk iframe forms: see the notes for that client (Lift Rite).
 - [ ] If the client runs **Google Ads lead forms**: Google Ads → Assets → Lead form → open the form → Lead delivery → Webhook integration. Paste the Google Ads lead form URL and key from the Setup tab, then click Send test data. The test lead appears under Leads as spam ("Google Ads test lead"). Answers to a question with "budget" in it show as a Budget column on the Leads tab, with a "Hide budgets under $40k" filter.
 - [ ] Clear any cache plugin and CDN cache.
 

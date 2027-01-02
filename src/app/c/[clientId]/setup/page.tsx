@@ -256,16 +256,22 @@ export default async function Setup({ params, searchParams }: { params: Promise<
       : Promise.resolve([{ at: null }]),
     db.select({ day: sql<string | null>`max(${schema.ga4Daily.day})::text` }).from(schema.ga4Daily).where(eq(schema.ga4Daily.clientId, client.id)),
   ]);
-  // Jotform embeds per site: when the snippet last saw one, and the last Jotform entry that carried sb_vid.
+  // Iframe forms per site (Jotform, GoHighLevel): when the snippet last saw one, and the last entry that carried sb_vid.
   const jotformBySite = new Map(await Promise.all(sites.map(async (st) => {
     const [[embed], [vidLead]] = await Promise.all([
-      db.select({ at: sql<Date | null>`max(${schema.events.ts})` }).from(schema.events)
-        .where(and(eq(schema.events.siteId, st.id), eq(schema.events.type, "field_found"), sql`coalesce((${schema.events.data}->>'jotform')::int, 0) > 0`)),
+      db.select({
+        at: sql<Date | null>`max(${schema.events.ts})`,
+        jf: sql<boolean>`coalesce(bool_or(coalesce((${schema.events.data}->>'jotform')::int, 0) > 0), false)`,
+        ghl: sql<boolean>`coalesce(bool_or(coalesce((${schema.events.data}->>'ghl')::int, 0) > 0), false)`,
+      }).from(schema.events)
+        .where(and(eq(schema.events.siteId, st.id), eq(schema.events.type, "field_found"),
+          sql`coalesce((${schema.events.data}->>'jotform')::int, 0) + coalesce((${schema.events.data}->>'ghl')::int, 0) > 0`)),
       db.select({ at: sql<Date | null>`max(${schema.leads.createdAt})` }).from(schema.leads)
         .where(and(eq(schema.leads.siteId, st.id), sql`jsonb_typeof(${schema.leads.raw}->'fields') = 'array' and exists (select 1 from jsonb_array_elements(${schema.leads.raw}->'fields') f where f->>'id' ~* '^sb_?vid$' and coalesce(f->>'value', '') <> '')`)),
     ]);
     const d = (x: Date | string | null | undefined) => (x ? new Date(x) : null);
-    return [st.id, { lastEmbedSeenAt: d(embed?.at), lastVidLeadAt: d(vidLead?.at) }] as const;
+    const label = embed?.ghl && !embed?.jf ? "GoHighLevel" : embed?.ghl ? "Jotform or GoHighLevel" : "Jotform";
+    return [st.id, { lastEmbedSeenAt: d(embed?.at), lastVidLeadAt: d(vidLead?.at), label }] as const;
   })));
   const adsCfg = (adsInt?.config ?? {}) as { autoTagging?: boolean; finalUrlSuffix?: string | null };
   const clientFacts = {
@@ -318,6 +324,14 @@ export default async function Setup({ params, searchParams }: { params: Promise<
               </ul>
               <pre className="snip">{formHook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>Then open the page with <b>?utm_source=test</b> on the URL and submit a test entry. It should show up under Leads with source &quot;test&quot;.</p>
+              <p style={{ margin: 0, fontSize: 13.5 }}><b>2b. GoHighLevel forms.</b> The form has to be embedded on a page of this site (GoHighLevel&apos;s embed code or iframe), so the snippet can pass the visitor&apos;s source into it. One workflow covers every form.</p>
+              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 4 }}>
+                <li>In GoHighLevel go to <b>Settings → Custom Fields</b> and add a <b>Single Line</b> contact field named <b>sb_vid</b>. Check its query key is <b>sb_vid</b>.</li>
+                <li>Open each form in the <b>Form Builder</b>, drag the <b>sb_vid</b> field onto it, and tick <b>Hidden</b> in the field&apos;s settings. Save.</li>
+                <li>Go to <b>Automation → Workflows</b> and create a workflow. Trigger: <b>Form Submitted</b> with no filter. Action: <b>Webhook</b>, method POST, with this URL:</li>
+              </ul>
+              <pre className="snip">{formHook}</pre>
+              <p style={{ margin: 0, fontSize: 13.5 }}>In the workflow&apos;s <b>Settings</b> turn on <b>Allow re-entry</b> so repeat visitors are tracked, then <b>Publish</b>. Open a page with the form with <b>?utm_source=test</b> on the URL and submit a test entry. GoHighLevel&apos;s own UTM and gclid tracking is used as a backup if sb_vid is missing.</p>
               <p style={{ margin: 0, fontSize: 13.5 }}><b>3. Elementor forms.</b> On every Elementor form, add a <b>Hidden</b> field and set its <b>ID</b> to <b>sb_data</b> (Advanced tab). Then add a <b>Webhook</b> action with this URL and turn on <b>Advanced Data</b>:</p>
               <pre className="snip">{hook}</pre>
               <p style={{ margin: 0, fontSize: 13.5 }}>4. If the client uses CallRail: in CallRail go to <b>Settings → Integrations → Webhooks</b> and paste this as the <b>Post-Call</b> webhook:</p>
